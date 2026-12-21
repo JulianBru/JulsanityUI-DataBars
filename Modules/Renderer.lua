@@ -23,6 +23,91 @@ local function unpackColor(c, dr, dg, db, da)
 end
 
 --------------------------------------------------------------------------------
+--  Rounded corners
+--
+--  Rounded bars draw their background, border and shadow from nine-sliced white
+--  textures in Media/Corners: fill-R (a filled rounded rectangle of radius R)
+--  and ring-R-T (its outline, T pixels thick). The square path below is the
+--  untouched 1.x renderer.
+--------------------------------------------------------------------------------
+local CORNER_DIR = "Interface\\AddOns\\" .. ns.FOLDER .. "\\Media\\Corners\\"
+local PRESET_RADIUS = { SQUARE = 0, R3 = 3, R5 = 5, R8 = 8 }
+Renderer.MAX_RADIUS = 16
+
+--- The corner radius a bar's appearance asks for (0 = square).
+function Renderer.CornerRadius(A)
+    local style = A and A.cornerStyle or "SQUARE"
+    if style == "CUSTOM" then
+        local r = math.floor(tonumber(A.cornerRadius) or 6)
+        return math.max(1, math.min(Renderer.MAX_RADIUS, r))
+    end
+    return PRESET_RADIUS[style] or 0
+end
+
+local function SliceTex(tex, file, margin)
+    tex:SetTexture(CORNER_DIR .. file .. ".tga")
+    if tex.SetTextureSliceMargins and Enum and Enum.UITextureSliceMode then
+        tex:SetTextureSliceMargins(margin, margin, margin, margin)
+        tex:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched)
+    end
+end
+
+local function RoundTextures(f)
+    if not f.round then
+        f.round = {
+            shadow = f:CreateTexture(nil, "BACKGROUND", nil, -2),
+            fill   = f:CreateTexture(nil, "BACKGROUND", nil, -1),
+            ring   = f:CreateTexture(nil, "BORDER"),
+        }
+    end
+    return f.round
+end
+
+local function HideRound(f)
+    if f.round then
+        for _, t in pairs(f.round) do t:Hide() end
+    end
+end
+
+-- Draw the rounded variant. Returns false when the bar is too small for any
+-- rounding (the caller then falls back to square).
+local function ApplyRounded(f, A, radius)
+    local w, h = f:GetWidth() or 0, f:GetHeight() or 0
+    radius = math.min(radius, math.floor(math.min(w, h) / 2))
+    if radius < 1 then return false end
+    local R = RoundTextures(f)
+
+    local br, bgc, bb, ba = unpackColor(A.bgColor, 0.03, 0.045, 0.05, 0.9)
+    SliceTex(R.fill, "fill-" .. radius, radius + 1)
+    R.fill:ClearAllPoints(); R.fill:SetAllPoints(f)
+    R.fill:SetVertexColor(br, bgc, bb, ba)
+    R.fill:Show()
+
+    if A.border then
+        local t = math.max(1, math.min(6, math.floor(A.borderSize or 1)))
+        SliceTex(R.ring, ("ring-%d-%d"):format(radius, t), math.max(radius, t) + 1)
+        R.ring:ClearAllPoints(); R.ring:SetAllPoints(f)
+        R.ring:SetVertexColor(unpackColor(A.borderColor, 0, 0, 0, 1))
+        R.ring:Show()
+    else
+        R.ring:Hide()
+    end
+
+    if A.shadow then
+        local sr = radius + 1
+        SliceTex(R.shadow, ("ring-%d-1"):format(sr), sr + 1)
+        R.shadow:ClearAllPoints()
+        R.shadow:SetPoint("TOPLEFT", f, "TOPLEFT", -1, 1)
+        R.shadow:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 1, -1)
+        R.shadow:SetVertexColor(0, 0, 0, 0.5)
+        R.shadow:Show()
+    else
+        R.shadow:Hide()
+    end
+    return true
+end
+
+--------------------------------------------------------------------------------
 --  Background / border / shadow
 --------------------------------------------------------------------------------
 function Renderer:ApplyAppearance(bar)
@@ -30,6 +115,17 @@ function Renderer:ApplyAppearance(bar)
     if not f then return end
     local A = ns.BarCfg(bar.index).appearance
     local mult = PixelMult()
+
+    local radius = Renderer.CornerRadius(A)
+    if radius > 0 and ApplyRounded(f, A, radius) then
+        f.bg:Hide()
+        for _, tex in pairs(f.border) do tex:Hide() end
+        for _, tex in pairs(f.shadow) do tex:Hide() end
+        f:SetAlpha(A.alpha or 1)
+        return
+    end
+    HideRound(f)
+    f.bg:Show()
 
     -- Background: a LibSharedMedia statusbar texture tinted by bgColor, or a
     -- solid colour when no texture is selected.

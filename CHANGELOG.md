@@ -3,6 +3,36 @@
 All notable changes to JulsanityUI DataBars are documented here.
 This project follows a simple 0.1-step versioning scheme.
 
+## [2.0.0] — 2026-12-21
+
+### Changed
+- New options window in the rounded look of Priest Assist 2.0: 960 x 728,
+  Titillium Web Bold, two columns of cards and six tabs (General, Layout,
+  Appearance, DataTexts, Profiles, About). Behavior is now **DataTexts** and
+  Advanced is now **Profiles**.
+- The window's accent follows EllesmereUI's accent colour. General →
+  "Use the EllesmereUI accent colour" switched off paints it plain white.
+- The bar selector moved to the bottom of the window. It is as wide as the bar
+  names need; once the bars no longer fit, arrows and the mouse wheel page
+  through them. **+** adds a bar (up to ten), and right-clicking a bar jumps to
+  where it can be renamed or removed. Removing a bar asks for a second click.
+- The scrollbar of the options window can be dragged, and clicking its track
+  jumps there.
+- DataTexts tab: the slots of the bar as a list (drag to reorder, **+ Add
+  DataText**), with the chosen slot's DataText and options next to it. A slot
+  keeps its options when it moves. Removing a slot asks for a second click.
+- Window Scale moved into the header (− 100% +) and a search field finds any
+  setting and opens its tab.
+- The "Lock Position" and "Snap" switches are gone: they never did anything,
+  because EllesmereUI's Unlock Mode moves and snaps the bars.
+- TOC: Interface 120107 (12.1.7) and 120200 (12.2.0) only.
+
+### Added
+- Rounded corners for the bars: Square, 3, 5, 8 or a custom radius (1–16 px),
+  including the border and the shadow. Background textures still need Square.
+- The Gold tooltip shows the current WoW Token price. On by default; Gold's
+  slot options can turn it off.
+
 ## [1.10.3] — 2026-08-29
 
 ### Fixed

@@ -49,7 +49,7 @@ EllesmereUI's Unlock/Edit mode.
 
 ## Requirements
 
-- **Retail WoW** (Interface 120000+). Classic is not supported.
+- **Retail WoW** (Interface 120107 / 120200, i.e. 12.1.7 and 12.2.0). Classic is not supported.
 - **EllesmereUI** (hard dependency — styling, widgets, unlock mode).
 - *Optional:* **Syndicator** (Baganator) or **EllesmereUI Bags** for
   cross-character gold in the Gold tooltip.
@@ -88,9 +88,11 @@ Move a bar via EllesmereUI **Unlock/Edit mode** (drag the bar's anchor).
 - `/jdbar debug` — toggle debug mode
 - `/jdbar debug dump` — print the recent debug log
 
-In the options window, use the **Bar** selector (top of the Layout/Appearance/
-Behavior pages) to switch between the main bar and the minimap bar, and the
-**Enabled** toggle to show or hide each bar.
+The options window has six tabs: **General**, **Layout**, **Appearance**,
+**DataTexts**, **Profiles** and **About**. Pick the bar to edit in the **Bar**
+selector at the bottom left (it grows with the bar names; when they no longer
+fit, arrows or the mouse wheel page through them; **+** adds one, right-click a bar to rename or remove it). On the
+DataTexts tab, drag slots to reorder them and click one to set it up.
 
 ---
 
