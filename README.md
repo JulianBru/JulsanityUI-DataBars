@@ -49,7 +49,7 @@ EllesmereUI's Unlock/Edit mode.
 
 ## Requirements
 
-- **Retail WoW** (Interface 120000+). Classic is not supported.
+- **Retail WoW** (Interface 120107 / 120200, i.e. 12.1.7 and 12.2.0). Classic is not supported.
 - **EllesmereUI** (hard dependency — styling, widgets, unlock mode).
 - *Optional:* **Syndicator** (Baganator) or **EllesmereUI Bags** for
   cross-character gold in the Gold tooltip.

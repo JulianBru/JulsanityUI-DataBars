@@ -25,7 +25,7 @@ This project follows a simple 0.1-step versioning scheme.
   setting and opens its tab.
 - The "Lock Position" and "Snap" switches are gone: they never did anything,
   because EllesmereUI's Unlock Mode moves and snaps the bars.
-- TOC: Interface 120107 (12.1.7) and 120200 (12.2.0) added.
+- TOC: Interface 120107 (12.1.7) and 120200 (12.2.0) only.
 
 ### Added
 - Rounded corners for the bars: Square, 3, 5, 8 or a custom radius (1–16 px),
