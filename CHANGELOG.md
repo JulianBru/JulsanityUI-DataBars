@@ -21,6 +21,8 @@ This project follows a simple 0.1-step versioning scheme.
   keeps its options when it moves. Removing a slot asks for a second click.
 - Window Scale moved into the header (− 100% +) and a search field finds any
   setting and opens its tab.
+- The "Lock Position" and "Snap" switches are gone: they never did anything,
+  because EllesmereUI's Unlock Mode moves and snaps the bars.
 
 ### Added
 - Rounded corners for the bars: Square, 3, 5, 8 or a custom radius (1–16 px),

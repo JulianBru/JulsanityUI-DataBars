@@ -160,10 +160,10 @@ local function BuildLayout(parent, width)
     card = cols:Card(2, L["Bar"])
     card:Check(L["Enabled"], function() return c.enabled ~= false end,
         function(v) c.enabled = v; Fire(MSG.VISIBILITY_CHANGED) end)
-    card:Check(L["Lock position"], function() return c.behavior.lockPosition end,
-        function(v) c.behavior.lockPosition = v end)
-    card:Check(L["Snap to other frames"], function() return c.behavior.snap end,
-        function(v) c.behavior.snap = v end)
+    -- Moving and snapping happen in EllesmereUI's Unlock Mode, which owns the
+    -- bars' anchors; behavior.lockPosition / behavior.snap stay in the saved
+    -- variables for old profiles but nothing reads them, so no switch for them.
+    card:Hint(L["Move bars and snap them to other frames in Unlock Mode (bottom right)."])
     card:Separator()
     local idx = Config.currentBar
     if idx > 2 then
