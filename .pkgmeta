@@ -15,6 +15,7 @@ manual-changelog:
 # Files/folders kept in the repo but excluded from the published zip.
 ignore:
   - _ref
+  - tests
   - .github
   - .vscode
   - .claude

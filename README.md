@@ -88,9 +88,11 @@ Move a bar via EllesmereUI **Unlock/Edit mode** (drag the bar's anchor).
 - `/jdbar debug` — toggle debug mode
 - `/jdbar debug dump` — print the recent debug log
 
-In the options window, use the **Bar** selector (top of the Layout/Appearance/
-Behavior pages) to switch between the main bar and the minimap bar, and the
-**Enabled** toggle to show or hide each bar.
+The options window has six tabs: **General**, **Layout**, **Appearance**,
+**DataTexts**, **Profiles** and **About**. Pick the bar to edit in the **Bar**
+selector at the bottom left (arrows or the mouse wheel page through more than
+four bars, **+** adds one, right-click a bar to rename or remove it). On the
+DataTexts tab, drag slots to reorder them and click one to set it up.
 
 ---
 

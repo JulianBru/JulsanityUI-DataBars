@@ -1,294 +1,327 @@
 --------------------------------------------------------------------------------
---  Config/Options.lua  -  Config pages (Layout/Appearance/Behavior/Advanced)
+--  Config/Options.lua  -  Option pages of the 2.0 options window
 --
---  Builds the option pages with EllesmereUI's NATIVE widget toolkit
---  (EllesmereUI.Widgets / WidgetFactory). The per-bar pages (Layout/Appearance/
---  Behavior) start with a Bar selector + Enabled toggle, so the SAME pages
---  configure either bar (main or minimap); Config.currentBar selects which.
---  Advanced is profile-global (profiles, import/export, debug). Pages are
---  exposed via ns.Config.BuildPage / ns.Config.PAGES so both hosts can use them:
---    * the standalone window (Config/Window.lua),
+--  Six pages, each built from rounded cards in two columns (Config/UI.lua):
+--    General     account-wide: minimap button, accent, the list of bars
+--    Layout      per bar: size, spacing, the bar itself, direction
+--    Appearance  per bar: font, background, corners, border, separators, fade
+--    DataTexts   per bar: slot list (drag to reorder) + the chosen slot's options
+--    Profiles    profile switching, import/export, debug
+--    About       plugin disclaimer, links, changelog
+--
+--  The per-bar pages edit Config.currentBar, which the bar selector in the
+--  window's footer sets. Pages are rebuilt from scratch whenever something
+--  structural changes (Config:RefreshOpen); sliders only write values.
 --------------------------------------------------------------------------------
 local _, ns = ...
 local Config = ns.Config
 local L   = ns.L
 local MSG = ns.MSG
+local UI  = ns.UI
 
-local PAGE_LAYOUT     = "Layout"
-local PAGE_APPEARANCE = "Appearance"
-local PAGE_BEHAVIOR   = "Behavior"
-local PAGE_GENERAL    = "General"
-local PAGE_ADVANCED   = "Advanced"
-local PAGE_ABOUT      = "About"
+local floor, max, min = math.floor, math.max, math.min
 
-local UI_SLOT_CAP = 20
+Config.PAGES = { "General", "Layout", "Appearance", "DataTexts", "Profiles", "About" }
+Config.currentBar  = Config.currentBar or 1
+Config.currentSlot = Config.currentSlot or 1
 
-local min, abs = math.min, math.abs
-
--- Which bar the per-bar pages currently edit (1 = main, 2 = minimap).
-Config.currentBar = Config.currentBar or 1
-
--- Active bar's config block.
 local function cfg() return ns.BarCfg(Config.currentBar) end
+local function Fire(m) ns.Events:Fire(m) end
 
---- Refresh whichever config UI is currently open (our window or the EUI panel).
+--- Rebuild whichever page is open (keeps the scroll position).
 function Config:RefreshOpen()
     if ns.Window and ns.Window.IsShown and ns.Window:IsShown() then
         ns.Window:RebuildCurrent()
     end
 end
 
--- Debounced rebuild (when the number of visible rows changes).
-local rebuildPending = false
-local function ScheduleRebuild()
-    if rebuildPending then return end
-    rebuildPending = true
-    C_Timer.After(0.35, function()
-        rebuildPending = false
-        Config:RefreshOpen()
-    end)
+--- Show a short message in the window's scope line, then rebuild.
+function Config:Say(text)
+    Config.message = text
+    Config:RefreshOpen()
 end
 
---------------------------------------------------------------------------------
---  Bar selector (top of every per-bar page)
---------------------------------------------------------------------------------
-local function BuildBarSelector(parent, y)
-    local W = EllesmereUI.Widgets
-    local _, h
-
-    -- Keep the selection within the current bar set (a bar may have been removed).
+--- Keep the bar / slot selection inside what exists.
+function Config:ClampSelection()
     local count = #ns.BARS
     if Config.currentBar > count then Config.currentBar = count end
     if Config.currentBar < 1 then Config.currentBar = 1 end
-
-    local values, order = {}, {}
-    for i, def in ipairs(ns.BARS) do
-        local key = tostring(i)
-        values[key] = L[def.label] or def.label
-        order[i] = key
-    end
-    _, h = W:Dropdown(parent, L["Bar"], y, values,
-        function() return tostring(Config.currentBar) end,
-        function(v) Config.currentBar = tonumber(v) or 1; Config:RefreshOpen() end,
-        order); y = y - h
-
     local c = cfg()
-    _, h = W:Toggle(parent, L["Enabled"], y,
-        function() return c.enabled ~= false end,
-        function(v) c.enabled = v; ns.Events:Fire(MSG.VISIBILITY_CHANGED) end); y = y - h
+    local n = (c and c.behavior.numSlots) or 1
+    if Config.currentSlot > n then Config.currentSlot = n end
+    if Config.currentSlot < 1 then Config.currentSlot = 1 end
+end
 
-    -- Add a new custom bar (up to the cap).
-    if ns.DB.CanAddBar and ns.DB:CanAddBar() then
-        _, h = W:Button(parent, L["Add Bar"], y, function()
-            local idx = ns.DB:AddBar()
-            if idx then Config.currentBar = idx end
-            Config:RefreshOpen()
-        end); y = y - h
+local function BarName(i)
+    local def = ns.BARS[i]
+    return def and (L[def.label] or def.label) or ("Bar " .. tostring(i))
+end
+Config.BarName = BarName
+
+-- { {value=, text=}, ... } from a values map and an order list.
+local function Items(values, order)
+    local t = {}
+    if not order then
+        order = {}
+        for k in pairs(values) do order[#order + 1] = k end
+        table.sort(order, function(a, b) return tostring(values[a]) < tostring(values[b]) end)
     end
+    for _, k in ipairs(order) do t[#t + 1] = { value = k, text = L[values[k]] or values[k] } end
+    return t
+end
 
-    -- Rename / remove only for custom bars (index >= 3; main + minimap are fixed).
-    if Config.currentBar > 2 then
-        _, h = W:Button(parent, L["Rename Bar"], y, function()
-            local cur = Config.currentBar
-            if EllesmereUI and EllesmereUI.ShowInputPopup then
-                EllesmereUI:ShowInputPopup({
-                    title       = L["Rename Bar"],
-                    placeholder = (ns.BARS[cur] and ns.BARS[cur].label) or "",
-                    onConfirm   = function(text) ns.DB:RenameBar(cur, text); Config:RefreshOpen() end,
-                })
-            end
-        end); y = y - h
-
-        _, h = W:Button(parent, L["Remove Bar"], y, function()
-            local cur = Config.currentBar
-            local function doRemove()
-                ns.DB:RemoveBar(cur)
-                if Config.currentBar > #ns.BARS then Config.currentBar = #ns.BARS end
-                Config:RefreshOpen()
-            end
-            if EllesmereUI and EllesmereUI.ShowConfirmPopup then
-                EllesmereUI:ShowConfirmPopup({ title = L["Remove Bar"], message = L["Remove this bar?"], onConfirm = doRemove })
-            else
-                doRemove()
-            end
-        end); y = y - h
-    end
-
-    return y
+local function Color(t, dr, dg, db, da)
+    if type(t) ~= "table" then return dr, dg, db, da end
+    return t[1] or dr, t[2] or dg, t[3] or db, t[4] or da
 end
 
 --------------------------------------------------------------------------------
---  Pages
+--  General
 --------------------------------------------------------------------------------
-local function BuildLayout(parent, y)
-    y = BuildBarSelector(parent, y)
-    local c, W = cfg(), EllesmereUI.Widgets
-    local _, h
-    -- Cap the Width slider at the current screen width (UI units), so a bar can
-    -- span the whole screen on any resolution / UI scale. Never below 1200.
-    local WIDTH_MAX = math.max(1200, math.floor((UIParent and UIParent:GetWidth()) or 1200))
-    _, h = W:SectionHeader(parent, L["Layout"], y); y = y - h
-    _, h = W:Toggle(parent, L["Auto Size"], y,
-        function() return c.layout.autoSize end,
-        function(v) c.layout.autoSize = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end); y = y - h
-    _, h = W:Slider(parent, L["Width"], y, 60, WIDTH_MAX, 1,
-        function() return c.layout.width end,
-        function(v) c.layout.width = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end); y = y - h
-    _, h = W:Slider(parent, L["Width Offset"], y, -100, 300, 1,
-        function() return c.layout.widthOffset or 0 end,
-        function(v) c.layout.widthOffset = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end,
-        "Added to the auto-size width (chat or minimap) to match a skin border."); y = y - h
-    _, h = W:Slider(parent, L["Height"], y, 8, 80, 1,
-        function() return c.layout.height end,
-        function(v) c.layout.height = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end); y = y - h
-    _, h = W:Slider(parent, L["Padding"], y, 0, 15, 1,
-        function() return c.layout.padding end,
-        function(v) c.layout.padding = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end); y = y - h
-    _, h = W:Slider(parent, L["Spacing"], y, 0, 40, 1,
-        function() return c.layout.spacing end,
-        function(v) c.layout.spacing = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end); y = y - h
-    _, h = W:Dropdown(parent, L["Orientation"], y,
-        { HORIZONTAL = L["Horizontal"], VERTICAL = L["Vertical"] },
-        function() return c.layout.orientation end,
-        function(v) c.layout.orientation = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end,
-        { "HORIZONTAL", "VERTICAL" }); y = y - h
-    _, h = W:Dropdown(parent, L["Growth Direction"], y,
-        { RIGHT = L["Right"], LEFT = L["Left"], UP = L["Up"], DOWN = L["Down"] },
-        function() return c.layout.growth end,
-        function(v) c.layout.growth = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end,
-        { "RIGHT", "LEFT", "UP", "DOWN" }); y = y - h
+local function BuildGeneral(parent, width)
+    local cols = UI.Columns(parent, width)
+    local g = ns.General()
 
-    _, h = W:Button(parent, L["Reset Position"], y, function()
-        ns.Anchor:Reset(ns.Bars[Config.currentBar]); ns.Print("position reset.")
-    end); y = y - h
-    return y
-end
-
-local function BuildAppearance(parent, y)
-    y = BuildBarSelector(parent, y)
-    local c, W = cfg(), EllesmereUI.Widgets
-    local _, h
-    _, h = W:SectionHeader(parent, L["Appearance"], y); y = y - h
-
-    local fontValues, fontOrder = ns.EUI:GetFontList()
-    _, h = W:Dropdown(parent, L["Font"], y, fontValues,
-        function() return c.appearance.font or "" end,
-        function(v) c.appearance.font = (v ~= "" and v) or nil; ns.Events:Fire(MSG.FONT_CHANGED) end,
-        fontOrder); y = y - h
-    _, h = W:Slider(parent, L["Font Size"], y, 6, 30, 1,
-        function() return c.appearance.fontSize end,
-        function(v) c.appearance.fontSize = v; ns.Events:Fire(MSG.FONT_CHANGED) end); y = y - h
-    _, h = W:Dropdown(parent, L["Font Outline"], y,
-        { NONE = L["None"], OUTLINE = L["Outline"], THICKOUTLINE = L["Thick Outline"] },
-        function() return c.appearance.fontOutline end,
-        function(v) c.appearance.fontOutline = v; ns.Events:Fire(MSG.FONT_CHANGED) end,
-        { "NONE", "OUTLINE", "THICKOUTLINE" }); y = y - h
-    _, h = W:Toggle(parent, L["Use Custom Text Color"], y,
-        function() return c.appearance.useCustomTextColor end,
+    local card = cols:Card(1, L["General"])
+    card:Check(L["Show minimap button"],
+        function() return not (g.minimap and g.minimap.hide) end,
         function(v)
-            c.appearance.useCustomTextColor = v
-            ns.Events:Fire(MSG.FONT_CHANGED); ns.Events:Fire(MSG.VALUES_CHANGED)
-        end); y = y - h
-    _, h = W:ColorPicker(parent, L["Text Color"], y,
-        function() local t = c.appearance.textColor; return t[1], t[2], t[3], t[4] end,
-        function(r, g, b, a)
-            c.appearance.textColor = { r, g, b, a }
-            c.appearance.useCustomTextColor = true
-            ns.Events:Fire(MSG.FONT_CHANGED); ns.Events:Fire(MSG.VALUES_CHANGED)
-        end, true); y = y - h
+            g.minimap = g.minimap or {}
+            g.minimap.hide = not v
+            if ns.MinimapButton and ns.MinimapButton.ApplyShown then ns.MinimapButton:ApplyShown() end
+        end)
+    card:Check(L["Use the EllesmereUI accent colour"],
+        function() return g.useAccent ~= false end,
+        function(v) g.useAccent = v; UI.RefreshAccent() end)
+    card:Hint(L["Off: this window uses plain white instead. The bars keep their own colours."])
+    cols:Add(card)
 
-    _, h = W:SectionHeader(parent, L["Background Color"], y); y = y - h
-    local texValues, texOrder = ns.EUI:GetStatusbarList()
-    _, h = W:Dropdown(parent, L["Background Texture"], y, texValues,
-        function() return c.appearance.bgTexture or "" end,
-        function(v) c.appearance.bgTexture = (v ~= "" and v) or nil; ns.Events:Fire(MSG.APPEARANCE_CHANGED) end,
-        texOrder); y = y - h
-    _, h = W:ColorPicker(parent, L["Background Color"], y,
-        function() local t = c.appearance.bgColor; return t[1], t[2], t[3], t[4] end,
-        function(r, g, b, a) c.appearance.bgColor = { r, g, b, a }; ns.Events:Fire(MSG.APPEARANCE_CHANGED) end,
-        true); y = y - h
-    _, h = W:Toggle(parent, L["Border"], y,
-        function() return c.appearance.border end,
-        function(v) c.appearance.border = v; ns.Events:Fire(MSG.APPEARANCE_CHANGED) end); y = y - h
-    _, h = W:Slider(parent, L["Border Size"], y, 1, 6, 1,
-        function() return c.appearance.borderSize end,
-        function(v) c.appearance.borderSize = v; ns.Events:Fire(MSG.APPEARANCE_CHANGED) end); y = y - h
-    _, h = W:ColorPicker(parent, L["Border Color"], y,
-        function() local t = c.appearance.borderColor; return t[1], t[2], t[3], t[4] end,
-        function(r, g, b, a) c.appearance.borderColor = { r, g, b, a }; ns.Events:Fire(MSG.APPEARANCE_CHANGED) end,
-        true); y = y - h
-    _, h = W:Toggle(parent, L["Shadow"], y,
-        function() return c.appearance.shadow end,
-        function(v) c.appearance.shadow = v; ns.Events:Fire(MSG.APPEARANCE_CHANGED) end); y = y - h
-    _, h = W:Slider(parent, L["Transparency"], y, 0, 1, 0.05,
-        function() return c.appearance.alpha end,
-        function(v) c.appearance.alpha = v; ns.Events:Fire(MSG.APPEARANCE_CHANGED); ns.Events:Fire(MSG.VISIBILITY_CHANGED) end); y = y - h
+    card = cols:Card(1, L["Moving bars"])
+    card:Hint(L["Use Unlock Mode at the bottom right to drag bars around. While Auto Size is on, the Main bar follows the chat width and the Minimap bar sits under the minimap."], "text", 14)
+    cols:Add(card)
 
-    _, h = W:SectionHeader(parent, L["Separators"], y); y = y - h
-    _, h = W:Toggle(parent, L["Section Separators"], y,
-        function() return c.appearance.showSeparators end,
-        function(v) c.appearance.showSeparators = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end); y = y - h
-    _, h = W:Toggle(parent, L["Separator Uses Accent"], y,
-        function() return c.appearance.separatorUseAccent ~= false end,
-        function(v) c.appearance.separatorUseAccent = v; ns.Events:Fire(MSG.LAYOUT_CHANGED) end); y = y - h
-    _, h = W:ColorPicker(parent, L["Separator Color"], y,
-        function() local t = c.appearance.separatorColor or { 0.5, 0.5, 0.5, 0.6 }; return t[1], t[2], t[3], t[4] end,
-        function(r, g, b, a)
-            c.appearance.separatorColor = { r, g, b, a }
-            c.appearance.separatorUseAccent = false
-            ns.Events:Fire(MSG.LAYOUT_CHANGED)
-        end, true); y = y - h
-
-    _, h = W:SectionHeader(parent, L["Auto Hide"], y); y = y - h
-    _, h = W:Toggle(parent, L["Mouseover Fade"], y,
-        function() return c.appearance.mouseoverFade end,
-        function(v) c.appearance.mouseoverFade = v; ns.Events:Fire(MSG.VISIBILITY_CHANGED) end); y = y - h
-    _, h = W:Slider(parent, L["Faded Alpha"], y, 0, 1, 0.05,
-        function() return c.appearance.fadeAlpha end,
-        function(v) c.appearance.fadeAlpha = v; ns.Events:Fire(MSG.VISIBILITY_CHANGED) end); y = y - h
-    _, h = W:Toggle(parent, L["Auto Hide"], y,
-        function() return c.appearance.autoHide end,
-        function(v) c.appearance.autoHide = v; ns.Events:Fire(MSG.VISIBILITY_CHANGED) end); y = y - h
-    return y
+    card = cols:Card(2, L["Your bars"])
+    for i = 1, #ns.BARS do
+        local c = ns.BarCfg(i)
+        local row = CreateFrame("Frame", nil, card.frame)
+        row:SetSize(card.inner, 34)
+        local chk = UI.Check(row, BarName(i), card.inner - 150)
+        chk:SetPoint("LEFT", 0, 0)
+        chk:SetChecked(c.enabled ~= false)
+        chk:SetOnChange(function(v) c.enabled = v; Fire(MSG.VISIBILITY_CHANGED) end)
+        local count = UI.Text(row, ("%d %s"):format(c.behavior.numSlots or 0, L["DataTexts"]), "textDim", 13)
+        count:SetPoint("RIGHT", row, "RIGHT", -78, 0)
+        local edit = UI.Button(row, L["Edit"], 66, 30)
+        edit:SetPoint("RIGHT", 0, 0)
+        edit:SetOnClick(function()
+            Config.currentBar, Config.currentSlot = i, 1
+            ns.Window:ShowBar(i)
+            ns.Window:SelectTab("Layout")
+        end)
+        row.check, row.edit = chk, edit
+        card:Place(row, 34)
+    end
+    if ns.DB:CanAddBar() then
+        card:Button(L["+ Add bar"], function() ns.Window:AddBar() end, "dashed")
+    end
+    cols:Add(card)
+    return cols:Height()
 end
 
--- Widen the button the widget factory builds for an "input" option (it is a
--- fixed 200px wide) and make its centered label truncate with an ellipsis
--- instead of overflowing. The full text is shown in a hover tooltip.
-local INPUT_BTN_W = 320
-local function TuneInputButton(frame, fullText, helpText)
-    if not frame or not frame.GetChildren then return end
-    local btn
-    for _, child in ipairs({ frame:GetChildren() }) do
-        if child.GetObjectType and child:GetObjectType() == "Button" then btn = child; break end
+--------------------------------------------------------------------------------
+--  Layout
+--------------------------------------------------------------------------------
+local function BuildLayout(parent, width)
+    local cols = UI.Columns(parent, width)
+    local c = cfg()
+    local Lc = c.layout
+    local WIDTH_MAX = max(1200, floor((UIParent and UIParent:GetWidth()) or 1200))
+
+    local card = cols:Card(1, L["Size"])
+    card:Info(L["Auto Size makes the Main bar as wide as the chat window and the Minimap bar as wide as the minimap. Bars you add fit their content. Width Offset is added on top, e.g. to cover a skin border."])
+    card:Check(L["Auto Size"], function() return Lc.autoSize end,
+        function(v) Lc.autoSize = v; Fire(MSG.LAYOUT_CHANGED); Config:RefreshOpen() end)
+    local widthSlider = card:Slider(L["Width"], 60, WIDTH_MAX, 1, function() return Lc.width end,
+        function(v) Lc.width = v; Fire(MSG.LAYOUT_CHANGED) end)
+    widthSlider:SetEnabled(not Lc.autoSize)
+    card:Slider(L["Width Offset"], -100, 300, 1, function() return Lc.widthOffset or 0 end,
+        function(v) Lc.widthOffset = v; Fire(MSG.LAYOUT_CHANGED) end)
+    card:Slider(L["Height"], 8, 80, 1, function() return Lc.height end,
+        function(v) Lc.height = v; Fire(MSG.LAYOUT_CHANGED) end)
+    cols:Add(card)
+
+    card = cols:Card(1, L["Spacing"])
+    card:Slider(L["Padding"], 0, 15, 1, function() return Lc.padding end,
+        function(v) Lc.padding = v; Fire(MSG.LAYOUT_CHANGED) end)
+    card:Slider(L["Spacing"], 0, 40, 1, function() return Lc.spacing end,
+        function(v) Lc.spacing = v; Fire(MSG.LAYOUT_CHANGED) end)
+    cols:Add(card)
+
+    card = cols:Card(2, L["Bar"])
+    card:Check(L["Enabled"], function() return c.enabled ~= false end,
+        function(v) c.enabled = v; Fire(MSG.VISIBILITY_CHANGED) end)
+    card:Check(L["Lock position"], function() return c.behavior.lockPosition end,
+        function(v) c.behavior.lockPosition = v end)
+    card:Check(L["Snap to other frames"], function() return c.behavior.snap end,
+        function(v) c.behavior.snap = v end)
+    card:Separator()
+    local idx = Config.currentBar
+    if idx > 2 then
+        card:InlineInput(L["Name"], function() return BarName(idx) end, function(text)
+            text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            if text ~= "" and text ~= BarName(idx) and ns.DB:RenameBar(idx, text) then
+                Config:Say(L["Bar renamed."])
+            end
+        end, nil, 240)
+        local confirming = Config.confirmRemoveBar == idx
+        local rm = card:Button(confirming and L["Click again to remove"] or L["Remove bar"], function()
+            if Config.confirmRemoveBar ~= idx then
+                Config.confirmRemoveBar = idx
+                Config:RefreshOpen()
+                return
+            end
+            local name = BarName(idx)
+            Config.confirmRemoveBar = nil
+            ns.DB:RemoveBar(idx)
+            Config.currentBar, Config.currentSlot = max(1, idx - 1), 1
+            Config:ClampSelection()
+            Config:Say(L["%s removed."]:format(name))
+        end, "danger")
+        if confirming then rm:SetEdge(UI.C.danger) end
+    else
+        card:Hint(L["Main and Minimap are always there. Bars you add can be renamed and removed here."])
     end
-    if not btn then return end
-    btn:SetWidth(INPUT_BTN_W)
-    for _, r in ipairs({ btn:GetRegions() }) do
-        if r.GetObjectType and r:GetObjectType() == "FontString" then
-            r:SetWidth(INPUT_BTN_W - 16)   -- WoW truncates with "..." when wrapping is off
-            if r.SetWordWrap then r:SetWordWrap(false) end
-            if r.SetMaxLines then r:SetMaxLines(1) end
-            break
-        end
-    end
-    -- Hook (not SetScript) so the factory's hover styling keeps working.
-    btn:HookScript("OnEnter", function()
-        GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
-        GameTooltip:ClearLines()
-        GameTooltip:AddLine(fullText, 1, 1, 1)
-        if helpText and helpText ~= "" then
-            GameTooltip:AddLine(helpText, 0.7, 0.7, 0.7, true)
-        end
-        GameTooltip:Show()
-    end)
-    btn:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    cols:Add(card)
+
+    card = cols:Card(2, L["Direction"])
+    card:InlineDropdown(L["Orientation"], {
+            { value = "HORIZONTAL", text = L["Horizontal"] }, { value = "VERTICAL", text = L["Vertical"] } },
+        function() return Lc.orientation end,
+        function(v)
+            Lc.orientation = v
+            -- Keep the growth direction valid for the new orientation.
+            if v == "VERTICAL" and (Lc.growth == "LEFT" or Lc.growth == "RIGHT") then Lc.growth = "DOWN" end
+            if v == "HORIZONTAL" and (Lc.growth == "UP" or Lc.growth == "DOWN") then Lc.growth = "RIGHT" end
+            Fire(MSG.LAYOUT_CHANGED); Config:RefreshOpen()
+        end)
+    local growth = (Lc.orientation == "VERTICAL")
+        and { { value = "DOWN", text = L["Down"] }, { value = "UP", text = L["Up"] } }
+        or  { { value = "RIGHT", text = L["Right"] }, { value = "LEFT", text = L["Left"] } }
+    card:InlineDropdown(L["Growth Direction"], growth, function() return Lc.growth end,
+        function(v) Lc.growth = v; Fire(MSG.LAYOUT_CHANGED) end)
+    cols:Add(card)
+    return cols:Height()
 end
 
--- Render one per-slot datatext option (toggle/dropdown/slider/input); returns height.
-local function RenderSlotOption(c, idx, opt, parent, y)
-    local W = EllesmereUI.Widgets
-    local label = "   " .. (L[opt.label] or opt.label)
+--------------------------------------------------------------------------------
+--  Appearance
+--------------------------------------------------------------------------------
+local CORNERS = {
+    { value = "SQUARE", text = L["Square"] }, { value = "R3", text = "3" },
+    { value = "R5", text = "5" }, { value = "R8", text = "8" }, { value = "CUSTOM", text = L["Custom"] },
+}
+
+local function BuildAppearance(parent, width)
+    local cols = UI.Columns(parent, width)
+    local A = cfg().appearance
+
+    -- Font
+    local card = cols:Card(1, L["Font"])
+    local fv, fo = ns.EUI:GetFontList()
+    card:Dropdown(L["Font"], Items(fv, fo), function() return A.font or "" end,
+        function(v) A.font = (v ~= "" and v) or nil; Fire(MSG.FONT_CHANGED) end)
+    card:InlineDropdown(L["Font Outline"], {
+            { value = "NONE", text = L["None"] }, { value = "OUTLINE", text = L["Outline"] },
+            { value = "THICKOUTLINE", text = L["Thick Outline"] } },
+        function() return A.fontOutline or "NONE" end,
+        function(v) A.fontOutline = v; Fire(MSG.FONT_CHANGED) end)
+    card:Slider(L["Font Size"], 6, 30, 1, function() return A.fontSize end,
+        function(v) A.fontSize = v; Fire(MSG.FONT_CHANGED) end)
+    card:Check(L["Use a custom text colour"], function() return A.useCustomTextColor end,
+        function(v) A.useCustomTextColor = v; Fire(MSG.FONT_CHANGED); Fire(MSG.VALUES_CHANGED); Config:RefreshOpen() end)
+    local tc = card:Swatch(L["Text Color"], function() return Color(A.textColor, 1, 1, 1, 0.9) end,
+        function(r, g, b, a)
+            A.textColor = { r, g, b, a }
+            Fire(MSG.FONT_CHANGED); Fire(MSG.VALUES_CHANGED)
+        end, true)
+    tc:SetEnabled(A.useCustomTextColor and true or false)
+    cols:Add(card)
+
+    -- Background
+    card = cols:Card(1, L["Background"])
+    local tv, to = ns.EUI:GetStatusbarList()
+    card:Dropdown(L["Background Texture"], Items(tv, to), function() return A.bgTexture or "" end,
+        function(v) A.bgTexture = (v ~= "" and v) or nil; Fire(MSG.APPEARANCE_CHANGED); Config:RefreshOpen() end)
+    card:Swatch(L["Background Color"], function() return Color(A.bgColor, 0.03, 0.045, 0.05, 0.9) end,
+        function(r, g, b, a) A.bgColor = { r, g, b, a }; Fire(MSG.APPEARANCE_CHANGED) end, true)
+    card:Slider(L["Bar opacity"], 0, 1, 0.05, function() return A.alpha or 1 end,
+        function(v) A.alpha = v; Fire(MSG.APPEARANCE_CHANGED); Fire(MSG.VISIBILITY_CHANGED) end, "%")
+    if A.bgTexture and ns.Renderer.CornerRadius(A) > 0 then
+        card:Hint(L["Textures only show with Square corners; rounded bars use the background colour."], "danger")
+    end
+    cols:Add(card)
+
+    -- Corners
+    card = cols:Card(1, L["Corners"])
+    local seg = UI.Segment(card.frame, card.inner, 40, CORNERS)
+    seg:SetValue(A.cornerStyle or "SQUARE")
+    seg:SetOnChange(function(v) A.cornerStyle = v; Fire(MSG.APPEARANCE_CHANGED); Config:RefreshOpen() end)
+    card:Place(seg, 40)
+    if A.cornerStyle == "CUSTOM" then
+        card:Slider(L["Radius"], 1, ns.Renderer.MAX_RADIUS, 1, function() return A.cornerRadius or 6 end,
+            function(v) A.cornerRadius = v; Fire(MSG.APPEARANCE_CHANGED) end, "%d px")
+    end
+    card:Hint(L["A radius larger than half the bar's height is reduced to fit."])
+    cols:Add(card)
+
+    -- Border & Shadow
+    card = cols:Card(2, L["Border & Shadow"])
+    card:Check(L["Border"], function() return A.border end,
+        function(v) A.border = v; Fire(MSG.APPEARANCE_CHANGED); Config:RefreshOpen() end)
+    local bs = card:Slider(L["Border Size"], 1, 6, 1, function() return A.borderSize or 1 end,
+        function(v) A.borderSize = v; Fire(MSG.APPEARANCE_CHANGED) end)
+    bs:SetEnabled(A.border and true or false)
+    local bc = card:Swatch(L["Border Color"], function() return Color(A.borderColor, 0, 0, 0, 1) end,
+        function(r, g, b, a) A.borderColor = { r, g, b, a }; Fire(MSG.APPEARANCE_CHANGED) end, true)
+    bc:SetEnabled(A.border and true or false)
+    card:Check(L["Shadow"], function() return A.shadow end,
+        function(v) A.shadow = v; Fire(MSG.APPEARANCE_CHANGED) end)
+    cols:Add(card)
+
+    -- Separators
+    card = cols:Card(2, L["Separators"])
+    card:Check(L["Lines between DataTexts"], function() return A.showSeparators end,
+        function(v) A.showSeparators = v; Fire(MSG.LAYOUT_CHANGED); Config:RefreshOpen() end)
+    local ua = card:Check(L["Use the accent colour"], function() return A.separatorUseAccent ~= false end,
+        function(v) A.separatorUseAccent = v; Fire(MSG.LAYOUT_CHANGED); Config:RefreshOpen() end)
+    ua:SetEnabled(A.showSeparators and true or false)
+    local sc = card:Swatch(L["Separator Color"], function() return Color(A.separatorColor, 0.5, 0.5, 0.5, 0.6) end,
+        function(r, g, b, a) A.separatorColor = { r, g, b, a }; Fire(MSG.LAYOUT_CHANGED) end, true)
+    sc:SetEnabled(A.showSeparators and A.separatorUseAccent == false)
+    cols:Add(card)
+
+    -- Auto Hide
+    card = cols:Card(2, L["Auto Hide"])
+    card:Check(L["Fade until mouseover"], function() return A.mouseoverFade end,
+        function(v) A.mouseoverFade = v; Fire(MSG.VISIBILITY_CHANGED); Config:RefreshOpen() end)
+    local fa = card:Slider(L["Faded Alpha"], 0, 1, 0.05, function() return A.fadeAlpha or 0 end,
+        function(v) A.fadeAlpha = v; Fire(MSG.VISIBILITY_CHANGED) end, "%")
+    fa:SetEnabled(A.mouseoverFade and true or false)
+    card:Check(L["Hide in combat"], function() return A.autoHide end,
+        function(v) A.autoHide = v; Fire(MSG.VISIBILITY_CHANGED) end)
+    cols:Add(card)
+    return cols:Height()
+end
+
+--------------------------------------------------------------------------------
+--  DataTexts
+--------------------------------------------------------------------------------
+local SLOT_H, SLOT_GAP = 40, 7
+
+-- One option of the chosen slot's datatext, as a row in `card`.
+local function SlotOption(card, c, idx, opt)
+    c.behavior.slotOptions = c.behavior.slotOptions or {}
+    local label = L[opt.label] or opt.label
     local function getv()
         local so = c.behavior.slotOptions[idx]
         local v = so and so[opt.key]
@@ -298,160 +331,289 @@ local function RenderSlotOption(c, idx, opt, parent, y)
     local function setv(v)
         c.behavior.slotOptions[idx] = c.behavior.slotOptions[idx] or {}
         c.behavior.slotOptions[idx][opt.key] = v
-        ns.Events:Fire(MSG.VALUES_CHANGED)
+        Fire(MSG.VALUES_CHANGED)
     end
-    local _, hh = nil, 0
     if opt.type == "toggle" then
-        _, hh = W:Toggle(parent, label, y, getv, setv)
+        card:Check(label, getv, setv)
     elseif opt.type == "dropdown" then
-        local vals = {}
-        for k, disp in pairs(opt.values) do vals[k] = L[disp] or disp end
-        _, hh = W:Dropdown(parent, label, y, vals, getv, setv, opt.order)
+        card:InlineDropdown(label, Items(opt.values, opt.order), getv, setv)
     elseif opt.type == "slider" then
-        _, hh = W:Slider(parent, label, y, opt.min or 0, opt.max or 100, opt.step or 1, getv, setv)
+        card:Slider(label, opt.min or 0, opt.max or 100, opt.step or 1, getv, setv)
     elseif opt.type == "input" then
-        -- The widget factory has no edit box, so we render a button that shows
-        -- the current value and opens EllesmereUI's input popup when clicked.
         local cur = getv()
-        local shown
-        if opt.describe then shown = opt.describe(cur) end
-        if not shown or shown == "" then
-            shown = (cur ~= nil and tostring(cur) ~= "") and tostring(cur) or (L["Auto"] or "Auto")
-        end
-        local btnText = label .. ": " .. shown
-        local helpText = opt.help and (L[opt.help] or opt.help) or nil
-        local rowFrame
-        rowFrame, hh = W:Button(parent, btnText, y, function()
-            if not (EllesmereUI and EllesmereUI.ShowInputPopup) then return end
-            EllesmereUI:ShowInputPopup({
-                title       = L[opt.label] or opt.label,
-                message     = opt.help and (L[opt.help] or opt.help) or nil,
-                placeholder = (cur ~= nil) and tostring(cur) or "",
-                onConfirm   = function(text)
-                    local v = text
-                    if opt.numeric then
-                        local t = tostring(text or ""):gsub("%s+", "")
-                        if t == "" then
-                            v = nil                     -- empty = back to default/auto
-                        else
-                            v = tonumber(t)
-                            if not v then
-                                ns.Print(L["Please enter a number."])
-                                return
-                            end
-                        end
-                    elseif type(v) == "string" then
-                        v = v:gsub("^%s+", ""):gsub("%s+$", "")
-                        if v == "" then v = nil end
-                    end
-                    setv(v)
-                    Config:RefreshOpen()               -- refresh the button label
-                end,
-            })
-        end)
-        TuneInputButton(rowFrame, btnText, helpText)
-    end
-    return hh or 0
-end
-
-local function BuildBehavior(parent, y)
-    y = BuildBarSelector(parent, y)
-    local c, W = cfg(), EllesmereUI.Widgets
-    local _, h
-    _, h = W:SectionHeader(parent, L["Behavior"], y); y = y - h
-
-    _, h = W:Slider(parent, L["Number of DataTexts"], y, 1, UI_SLOT_CAP, 1,
-        function() return min(c.behavior.numSlots, UI_SLOT_CAP) end,
-        function(v)
-            c.behavior.numSlots = v
-            for i = 1, v do c.behavior.slots[i] = c.behavior.slots[i] or "None" end
-            ns.Events:Fire(MSG.SLOTS_CHANGED)
-            ScheduleRebuild()
-        end); y = y - h
-
-    local values, order = ns.Registry:GetDropdownData()
-    local n = min(c.behavior.numSlots or 1, UI_SLOT_CAP)
-    c.behavior.slotOptions = c.behavior.slotOptions or {}
-    for i = 1, n do
-        local idx = i
-        _, h = W:Dropdown(parent, L["DataText"] .. " " .. idx, y, values,
-            function() return c.behavior.slots[idx] or "None" end,
-            function(v) c.behavior.slots[idx] = v; ns.Events:Fire(MSG.SLOTS_CHANGED); ScheduleRebuild() end,
-            order); y = y - h
-
-        -- Per-datatext options for the selected datatext, shown under its dropdown.
-        local spec = ns.DataTexts[c.behavior.slots[idx]]
-        if spec and spec.options then
-            for _, opt in ipairs(spec.options) do
-                y = y - RenderSlotOption(c, idx, opt, parent, y)
+        card:InlineInput(label, function() return cur ~= nil and tostring(cur) or "" end, function(text)
+            local v = text
+            if opt.numeric then
+                local t = tostring(text or ""):gsub("%s+", "")
+                if t == "" then v = nil
+                else
+                    v = tonumber(t)
+                    if not v then Config:Say(L["Please enter a number."]); return end
+                end
+            else
+                v = (v or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                if v == "" then v = nil end
             end
-        end
+            if v == getv() then return end
+            setv(v)
+            Config:RefreshOpen()
+        end, opt.describe and opt.describe(nil) or nil)
+        local shown = opt.describe and opt.describe(cur)
+        local help = opt.help and (L[opt.help] or opt.help)
+        if shown and shown ~= "" then card:Hint(L["Tracking: %s"]:format(shown), "accent") end
+        if help then card:Hint(help) end
     end
-
-    _, h = W:Toggle(parent, L["Lock Position"], y,
-        function() return c.behavior.lockPosition end,
-        function(v) c.behavior.lockPosition = v end); y = y - h
-    _, h = W:Toggle(parent, L["Snap"], y,
-        function() return c.behavior.snap end,
-        function(v) c.behavior.snap = v end); y = y - h
-    _, h = W:Toggle(parent, L["Hide Prefixes"], y,
-        function() return c.appearance.hidePrefix end,
-        function(v) c.appearance.hidePrefix = v; ns.Events:Fire(MSG.VALUES_CHANGED) end); y = y - h
-    return y
 end
 
-local function BuildAdvanced(parent, y)
-    local W = EllesmereUI.Widgets
-    local adv = ns.Cfg().advanced
-    local _, h
+-- Where a drag at screen height `y` would drop, as a slot index.
+local function DropIndex(rows, y)
+    local first = rows[1]
+    local top = first and first:GetTop()
+    if not top then return nil end
+    local i = floor((top - y) / (SLOT_H + SLOT_GAP)) + 1
+    return max(1, min(#rows, i))
+end
 
-    _, h = W:SectionHeader(parent, L["Profiles"], y); y = y - h
-    local names = ns.DB:GetProfileNames()
-    local pvals = {}
-    for _, nm in ipairs(names) do pvals[nm] = nm end
-    _, h = W:Dropdown(parent, L["Active Profile"], y, pvals,
-        function() return ns.DB:GetActiveName() end,
-        function(v) ns.Profiles:Switch(v) end,
-        names); y = y - h
-    _, h = W:Button(parent, L["New Profile"],    y, function() ns.Profiles:New() end);    y = y - h
-    _, h = W:Button(parent, L["Copy Profile"],   y, function() ns.Profiles:Copy() end);   y = y - h
-    _, h = W:Button(parent, L["Delete Profile"], y, function() ns.Profiles:Delete() end); y = y - h
-    _, h = W:Button(parent, L["Reset Profile"],  y, function() ns.Profiles:ResetActive() end); y = y - h
+local function BuildDataTexts(parent, width)
+    Config:ClampSelection()
+    local cols = UI.Columns(parent, width)
+    local bi = Config.currentBar
+    local c = cfg()
+    local n = min(c.behavior.numSlots or 1, ns.DB.MAX_SLOTS)
+    local sel = Config.currentSlot
+    local C = UI.C
 
-    _, h = W:SectionHeader(parent, L["Import Profile"] .. " / " .. L["Export Profile"], y); y = y - h
-    _, h = W:Button(parent, L["Export Profile"], y, function() ns.Profiles:Export() end); y = y - h
-    _, h = W:Button(parent, L["Import Profile"], y, function() ns.Profiles:Import() end); y = y - h
+    -- Left: the slot list ----------------------------------------------------
+    local card = cols:Card(1, L["Slots"])
+    local tip = UI.Text(card.frame, L["Drag to reorder, click to set up"], "textDim", 13)
+    tip:SetPoint("RIGHT", card.frame, "TOPRIGHT", -18, -29)
 
-    _, h = W:SectionHeader(parent, L["Advanced"], y); y = y - h
-    _, h = W:Toggle(parent, L["Debug Mode"], y,
-        function() return adv.debug end,
-        function(v) adv.debug = v; ns.Debug.SetEnabled(v) end); y = y - h
-    _, h = W:Button(parent, L["Reload UI"], y, function() ReloadUI() end); y = y - h
-    return y
+    local rows = {}
+    local line = UI.Tex(card.frame, "OVERLAY")
+    line:SetHeight(2)
+    line:Hide()
+    local function PaintLine() line:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1) end
+    PaintLine()
+    UI.OnAccent(line, PaintLine)
+
+    local drag = {}
+    local function ShowLine(to)
+        local from = drag.from
+        if not to or to == from then line:Hide(); return end
+        local r = rows[to]
+        line:ClearAllPoints()
+        if to < from then
+            line:SetPoint("BOTTOMLEFT", r, "TOPLEFT", 0, 2); line:SetPoint("BOTTOMRIGHT", r, "TOPRIGHT", 0, 2)
+        else
+            line:SetPoint("TOPLEFT", r, "BOTTOMLEFT", 0, -2); line:SetPoint("TOPRIGHT", r, "BOTTOMRIGHT", 0, -2)
+        end
+        line:Show()
+    end
+
+    local function Drop(from, to)
+        local name = c.behavior.slots[from] or "None"
+        if not ns.DB:MoveSlot(bi, from, to) then return end
+        -- The selection follows the slot it was on.
+        local s = Config.currentSlot
+        if s == from then s = to
+        elseif from < s and s <= to then s = s - 1
+        elseif to <= s and s < from then s = s + 1 end
+        Config.currentSlot = s
+        Config.confirmRemoveSlot = nil
+        local spec = ns.DataTexts[name]
+        Config:Say(L["%s moved to position %d."]:format(spec and (L[spec.label] or spec.label) or L["Empty slot"], to))
+    end
+
+    for i = 1, n do
+        local name = c.behavior.slots[i] or "None"
+        local spec = ns.DataTexts[name]
+        local row = CreateFrame("Button", nil, card.frame)
+        row:SetSize(card.inner, SLOT_H)
+        row.index = i
+        local function Paint(self)
+            local on = (i == sel)
+            UI.Skin(self, (on or self._hovered) and C.bgHover or C.bgWidget, on and C.accent or C.border)
+        end
+        Paint(row)
+        UI.OnAccent(row, Paint)
+
+        -- Grip: 2x3 dots.
+        for d = 0, 5 do
+            local dot = row:CreateTexture(nil, "ARTWORK")
+            dot:SetTexture(UI.MEDIA .. "UI\\circle.tga")
+            dot:SetSize(3, 3)
+            dot:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
+            dot:SetPoint("LEFT", row, "LEFT", 12 + (d % 2) * 5, (1 - floor(d / 2)) * 5)
+        end
+        local num = UI.Text(row, tostring(i), "textDim", 14)
+        num:SetPoint("LEFT", 32, 0)
+        local nm = UI.Text(row, spec and (L[spec.label] or spec.label) or L["Empty slot"], spec and "text" or "textMuted", 15)
+        nm:SetPoint("LEFT", 56, 0)
+        nm:SetWordWrap(false)
+        local cat = UI.Text(row, spec and (L[spec.category] or spec.category) or "", "textDim", 13)
+        cat:SetPoint("RIGHT", -12, 0)
+        nm:SetPoint("RIGHT", cat, "LEFT", -8, 0)
+        nm:SetJustifyH("LEFT")
+
+        row:SetScript("OnEnter", function(self) self._hovered = true; Paint(self) end)
+        row:SetScript("OnLeave", function(self) self._hovered = false; Paint(self) end)
+        row:SetScript("OnMouseDown", function(self, button)
+            if button ~= "LeftButton" then return end
+            local _, y = GetCursorPosition()
+            local scale = self:GetEffectiveScale() or 1
+            drag.from, drag.startY, drag.active, drag.to = i, y / scale, false, i
+            self:SetScript("OnUpdate", function(s)
+                local _, cy = GetCursorPosition()
+                cy = cy / scale
+                if not drag.active and math.abs(cy - drag.startY) > 4 then
+                    drag.active = true
+                    s:SetAlpha(0.4)
+                end
+                if drag.active then
+                    drag.to = DropIndex(rows, cy)
+                    ShowLine(drag.to)
+                end
+            end)
+        end)
+        row:SetScript("OnMouseUp", function(self, button)
+            self:SetScript("OnUpdate", nil)
+            if button ~= "LeftButton" then return end
+            self:SetAlpha(1)
+            line:Hide()
+            if drag.active then
+                drag.active = false
+                if drag.to and drag.to ~= i then Drop(i, drag.to) end
+            elseif Config.currentSlot ~= i then
+                Config.currentSlot = i
+                Config.confirmRemoveSlot = nil
+                Config:RefreshOpen()
+            end
+        end)
+        row:SetScript("OnHide", function(self)
+            self:SetScript("OnUpdate", nil)
+            self:SetAlpha(1)
+        end)
+        rows[i] = row
+        card:Place(row, SLOT_H)
+        card:Gap(SLOT_GAP - 14)   -- rows sit closer than the card's default gap
+    end
+    card:Gap(14 - SLOT_GAP)
+    local add = card:Button(L["+ Add DataText"], function()
+        local idx = ns.DB:AddSlot(bi)
+        if idx then
+            Config.currentSlot = idx
+            Config.confirmRemoveSlot = nil
+            Config:Say(L["Slot %d added. Pick its DataText on the right."]:format(idx))
+        end
+    end, "dashed")
+    add:SetEnabled(n < ns.DB.MAX_SLOTS)
+    Config.slotRows = rows      -- for the test harness
+    cols:Add(card)
+
+    -- Right: the chosen slot -------------------------------------------------
+    local name = c.behavior.slots[sel] or "None"
+    local spec = ns.DataTexts[name]
+    card = cols:Card(2, L["Slot %d"]:format(sel) .. "  \194\183  " .. (spec and (L[spec.label] or spec.label) or L["Empty slot"]))
+    card:Info(L["Hover this DataText on the bar for its tooltip. Clicking it opens the matching game window where there is one."])
+    local values, order = ns.Registry:GetDropdownData()
+    card:Dropdown(L["DataText"], Items(values, order), function() return name end, function(v)
+        c.behavior.slots[sel] = v
+        Fire(MSG.SLOTS_CHANGED)
+        Config:RefreshOpen()
+    end)
+    if spec and spec.options and #spec.options > 0 then
+        for _, opt in ipairs(spec.options) do SlotOption(card, c, sel, opt) end
+    else
+        card:Hint(spec and L["This DataText has no settings of its own."] or L["Pick a DataText for this slot."])
+    end
+    card:Separator()
+    local confirming = Config.confirmRemoveSlot == sel
+    local rm = card:Button(n <= 1 and L["A bar needs at least one DataText"]
+            or (confirming and L["Click again to remove %s"]:format(spec and (L[spec.label] or spec.label) or L["Empty slot"]))
+            or L["Remove slot %d"]:format(sel),
+        function()
+            if n <= 1 then return end
+            if Config.confirmRemoveSlot ~= sel then
+                Config.confirmRemoveSlot = sel
+                Config:RefreshOpen()
+                return
+            end
+            Config.confirmRemoveSlot = nil
+            local label = spec and (L[spec.label] or spec.label) or L["Empty slot"]
+            if ns.DB:RemoveSlot(bi, sel) then
+                Config.currentSlot = max(1, sel - 1)
+                Config:Say(L["%s removed from %s."]:format(label, BarName(bi)))
+            end
+        end, "danger")
+    rm:SetEnabled(n > 1)
+    if confirming then rm:SetEdge(C.danger) end
+    cols:Add(card)
+
+    card = cols:Card(2, L["All DataTexts on this bar"])
+    card:Check(L["Hide prefixes (Dur, ilvl, M+ ...)"], function() return c.appearance.hidePrefix end,
+        function(v) c.appearance.hidePrefix = v; Fire(MSG.VALUES_CHANGED) end)
+    cols:Add(card)
+    return cols:Height()
 end
 
 --------------------------------------------------------------------------------
---  About page (plugin disclaimer)
+--  Profiles
+--------------------------------------------------------------------------------
+local function BuildProfiles(parent, width)
+    local cols = UI.Columns(parent, width)
+    local adv = ns.Cfg().advanced
+
+    local card = cols:Card(1, L["Profile"])
+    local names = ns.DB:GetProfileNames()
+    local items = {}
+    for _, nm in ipairs(names) do items[#items + 1] = { value = nm, text = nm } end
+    card:Dropdown(L["Active Profile"], items, function() return ns.DB:GetActiveName() end,
+        function(v) ns.Profiles:Switch(v) end)
+    card:Buttons({
+        { L["New"],    function() ns.Profiles:New() end },
+        { L["Copy"],   function() ns.Profiles:Copy() end },
+        { L["Delete"], function() ns.Profiles:Delete() end },
+        { L["Reset"],  function() ns.Profiles:ResetActive() end },
+    }, 2)
+    cols:Add(card)
+
+    card = cols:Card(1, L["Import / Export"])
+    card:Hint(L["Share a profile as a text string, or load one somebody gave you."])
+    card:Buttons({
+        { L["Import Profile"], function() ns.Profiles:Import() end },
+        { L["Export Profile"], function() ns.Profiles:Export() end },
+    }, 2)
+    cols:Add(card)
+
+    card = cols:Card(2, L["Advanced"])
+    card:Check(L["Debug Mode"], function() return adv.debug end,
+        function(v) adv.debug = v; ns.Debug.SetEnabled(v) end)
+    card:Hint(L["Writes what the addon does to a log. /jdbar debug dump prints it."])
+    card:Button(L["Reload UI"], function() ReloadUI() end)
+    cols:Add(card)
+    return cols:Height()
+end
+
+--------------------------------------------------------------------------------
+--  About
 --------------------------------------------------------------------------------
 local GITHUB_URL     = "https://github.com/JulianBru/JulsanityUI-DataBars/issues"
 local CURSEFORGE_URL = "https://www.curseforge.com/wow/addons/julsanityui-databars/comments"
 
--- Chrome borders/hovers inherit EllesmereUI's accent (purple only as fallback),
--- matching the rest of the window. Only the "JulsanityUI" wordmark stays purple.
-local function AccentRGB()
-    if EllesmereUI and EllesmereUI.GetAccentColor then return EllesmereUI.GetAccentColor() end
-    return 0.6784, 0.0, 1.0
-end
-local LINK_BTN_W, LINK_BTN_H = 170, 40
-
-local function IconPath(name, sub)
-    local base = "Interface\\AddOns\\" .. ns.FOLDER .. "\\Media\\Icons\\"
-    if sub and sub ~= "" then base = base .. sub .. "\\" end
-    return base .. name .. ".tga"
-end
-
 -- Changelog shown by the Changelog button (keep in sync with CHANGELOG.md).
 local CHANGELOG_TEXT = table.concat({
+    "|cffad00ffVersion 2.0.0|r",
+    "- New options window in the rounded look of Priest Assist 2.0: six tabs, two",
+    "  columns of cards, the bar selector at the bottom (with arrows and the mouse",
+    "  wheel for more than four bars) and the window scale in the header.",
+    "- The window's accent follows EllesmereUI. Switch it off under General for",
+    "  plain white.",
+    "- DataTexts tab: a list of slots on the left (drag to reorder, + to add) and the",
+    "  chosen slot's settings on the right. Removing a slot asks for a second click.",
+    "- New: rounded corners for the bars (Square, 3, 5, 8 or a custom radius).",
+    "- New: the Gold tooltip shows the current WoW Token price (can be turned off).",
+    "- Behavior is now called DataTexts and Advanced is now called Profiles.",
+    "",
     "|cffad00ffVersion 1.10.3|r",
     "- Fixed the remaining 'action blocked' error in Mythic+ and raids. Group",
     "  roster updates are now processed outside Blizzard's own raid UI handling.",
@@ -470,374 +632,166 @@ local CHANGELOG_TEXT = table.concat({
     "- The Currency datatext can now track ANY currency: pick it for a slot and",
     "  enter the currency's ID in the new 'Currency ID' field. Leave it empty to",
     "  keep using the first currency tracked in your backpack.",
-    "  Tip: search the currency by name on wowhead.com - the ID is the number in",
-    "  the page's URL (.../currency=3008/valorstones -> 3008). The tooltip also",
-    "  lists your backpack-tracked currencies with their IDs.",
-    "- New options: Show Icon (scales with the bar's font size), Display",
-    "  (value / value+max / percent) and Short Numbers.",
-    "- The Currency tooltip now shows the cap, this week's earnings, whether the",
-    "  currency is account-wide, and its ID.",
-    "",
-    "|cffad00ffWhat's next|r",
-    "- We are designing a new settings panel for the next major version. With all",
-    "  the recent features the current panel is running out of room; the new one",
-    "  will give options more space and make them easier to find.",
-    "",
-    "|cffad00ffVersion 1.9.3|r",
-    "- Fixed some datatexts (Friends, Guild, Difficulty, Gold) being blank on a",
-    "  cold first login until a /reload; late-loading values now fill in on their own.",
-    "- Fixed an action-blocked error when clicking datatexts that open protected",
-    "  panels (Friends, Guild, PvP, Talents) during combat; ignored in combat now.",
-    "",
-    "|cffad00ffVersion 1.9.2|r",
-    "- Fixed a taint error that could interrupt chat / Battle.net whispers during",
-    "  combat. The main bar now follows the chat width via a private timer instead",
-    "  of hooking the chat frame.",
+    "- New options: Show Icon, Display (value / value+max / percent) and Short",
+    "  Numbers. The Currency tooltip shows the cap, this week's earnings, whether",
+    "  the currency is account-wide, and its ID.",
     "",
     "|cffad00ffVersion 1.9|r",
-    "- You can now create more than two bars: up to 10 in total (Main + Minimap",
-    "  plus up to 8 extra). Each bar is fully independent.",
-    "- Bar selector now has Add Bar, Rename Bar and Remove Bar. Main and Minimap",
-    "  are fixed; extra bars are free-floating and can be named and moved.",
+    "- Up to 10 bars: Main + Minimap plus up to 8 extra, each fully independent,",
+    "  with Add, Rename and Remove.",
     "",
     "|cffad00ffVersion 1.8|r",
-    "- New General tab (account-wide): Window Scale for the config window, and a",
-    "  Minimap Button on/off toggle.",
-    "- Minimap button (via LibDBIcon) opens the config; position is saved",
-    "  account-wide. Also registers a LibDataBroker launcher for panel addons.",
-    "- New datatexts: PvP (Honor/Conquest/Rating), Talent Loadout, Secondary Stats,",
-    "  Currency, Equipment Set, Warband Bank and Guild Bank.",
-    "- Fixed: account-wide settings (Window Scale) now persist between sessions.",
-    "- Verified compatible with the WoW 12.1 (Midnight) client.",
+    "- General tab (Window Scale, Minimap Button), LibDataBroker launcher, and the",
+    "  PvP, Talent Loadout, Secondary Stats, Currency, Equipment Set, Warband Bank",
+    "  and Guild Bank datatexts.",
     "",
     "|cffad00ffVersion 1.7|r",
-    "- Customizable datatexts: each has its own options in the Behavior tab",
-    "  (e.g. local/server clock, gold as 485K, FPS/MS only, and much more).",
-    "- New 'Addons' datatext, plus addon memory in the System tooltip.",
-    "- Live-updating tooltips for System and Addons (paused in combat).",
-    "- Added French, Spanish, Italian and Portuguese (BR) translations.",
-    "- The options window keeps its scroll position when changing a datatext.",
+    "- Per-datatext options, the Addons datatext, live tooltips and French,",
+    "  Spanish, Italian and Portuguese (BR) translations.",
     "",
-    "|cffad00ffVersion 1.6.1|r",
-    "- Text Color now recolours the datatext values, incl. the good state of FPS,",
-    "  durability and reputation (warning colours are kept).",
-    "- Difficulty menu now also offers legacy raid difficulties (10/25-player).",
-    "- Fixed Padding squeezing fields until they disappeared; now always readable.",
-    "- Section separators stay visible at any Padding value.",
-    "- Long values (like long spec names) now truncate instead of overlapping.",
-    "",
-    "|cffad00ffVersion 1.6|r",
-    "- New About tab: makes clear this is an independent plugin for EllesmereUI,",
-    "  with CurseForge, GitHub and this Changelog.",
-    "- Optional separator lines between datatexts (accent or custom colour).",
-    "- New 'Hide Prefixes' option to show just the value (no 'Dur', 'ilvl', ...).",
-    "- Unlock Mode button in the options header.",
-    "- The main bar width can now span the whole screen.",
-    "- New default layout and clearer Friends / Guild labels.",
-    "- Own icon and branding colour so it no longer looks like part of the suite.",
-    "- Fixed the accent colour being wrong right after login.",
-    "",
-    "|cffad00ffVersion 1.5|r",
-    "- Added an entry under Options > AddOns with a button that opens the config.",
-    "- The Blizzard Settings window now closes automatically when the config opens.",
-    "- Added a bundled license file.",
-    "",
-    "|cffad00ffVersion 1.4|r",
-    "- New option to use a background texture instead of a plain colour.",
-    "",
-    "|cffad00ffVersion 1.3|r",
-    "- Added a second, fully independent bar that docks beneath the minimap.",
-    "- Every bar now has its own layout, appearance, slots and position.",
-    "",
-    "|cffad00ffVersion 1.2|r",
-    "- The Gold tooltip now lists every character's gold, grouped by faction.",
-    "- Reads from Syndicator when installed, with EllesmereUI Bags as a fallback.",
-    "- Fixed the Warband bank balance showing a wrong or missing value.",
-    "",
-    "|cffad00ffVersion 1.1|r",
-    "- Added the Difficulty and Loot Spec datatexts.",
-    "- Right-click the Specialization datatext to set your loot specialization.",
-    "- Fixed tooltips overlapping menus and the durability value not loading on login.",
-    "",
-    "|cffad00ffVersion 1.0|r",
-    "- First release: configurable, ElvUI-style datatexts, native to EllesmereUI.",
+    "|cffad00ffEarlier|r",
+    "- 1.6 About tab, separators, Hide Prefixes, Unlock Mode button.",
+    "- 1.5 Options > AddOns entry.  1.4 background textures.",
+    "- 1.3 the Minimap bar.  1.2 account-wide Gold tooltip.",
+    "- 1.1 Difficulty and Loot Spec.  1.0 first release.",
 }, "\n")
 
--- Wrapped paragraph (the widget factory has no plain-text widget). Places a
--- FontString at the current y-cursor and returns the height consumed.
-local function AboutText(parent, y, text, r, g, b, size)
-    local fs = parent:CreateFontString(nil, "OVERLAY")
-    fs:SetFont(ns.EUI:ResolveFont(nil), size or 13, "")
-    fs:SetJustifyH("LEFT")
-    fs:SetJustifyV("TOP")
-    fs:SetTextColor(r or 0.82, g or 0.82, b or 0.82, 1)
-    local w = (parent:GetWidth() or 680) - 48
-    if w < 60 then w = 400 end
-    fs:SetWidth(w)
-    fs:SetText(text)
-    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", 24, y)
-    return (fs:GetStringHeight() or 16) + 14
+-- A rounded popup window with a title and a close button at the bottom.
+local function Popup(name, w, h, title)
+    local C = UI.C
+    local f = CreateFrame("Frame", name, UIParent)
+    f:SetSize(w, h)
+    f:SetPoint("CENTER")
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:SetToplevel(true)
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function() f:StartMoving() end)
+    f:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+    UI.Skin(f, C.bg, C.border, 8)
+    local t = UI.Text(f, title, "text", 16)
+    t:SetPoint("TOP", 0, -18)
+    local close = UI.Button(f, CLOSE or L["Close"], 120, 32)
+    close:SetPoint("BOTTOM", 0, 16)
+    close:SetOnClick(function() f:Hide() end)
+    if UISpecialFrames then tinsert(UISpecialFrames, name) end
+    return f
 end
 
--- A clean, self-contained "copy this link" popup (an EditBox the user can
--- Ctrl+C). Deliberately NOT the profile export popup, to avoid confusion.
 local linkPopup
 local function ShowLinkPopup(url)
     if not linkPopup then
-        local ar, ag, ab = AccentRGB()
-        local f = CreateFrame("Frame", "JulsanityDataBarLinkPopup", UIParent)
-        f:SetSize(460, 130)
-        f:SetPoint("CENTER")
-        f:SetFrameStrata("FULLSCREEN_DIALOG")
-        f:SetToplevel(true)
-        f:EnableMouse(true)
-        f:SetMovable(true)
-        f:RegisterForDrag("LeftButton")
-        f:SetScript("OnDragStart", function() f:StartMoving() end)
-        f:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
-
-        local bg = f:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.07, 0.09, 0.98)
-        if EllesmereUI and EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-            EllesmereUI.PP.CreateBorder(f, ar, ag, ab, 0.7, 1, "OVERLAY", 7)
-        end
-
-        local title = f:CreateFontString(nil, "OVERLAY")
-        title:SetFont(ns.EUI:ResolveFont(nil), 14, "")
-        title:SetPoint("TOP", f, "TOP", 0, -16)
-        title:SetText(ns.L["Copy the link (Ctrl+C), then close."])
-        title:SetTextColor(0.9, 0.9, 0.9, 1)
-
-        local ebbg = f:CreateTexture(nil, "BACKGROUND")
-        ebbg:SetColorTexture(0, 0, 0, 0.5)
-        ebbg:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -48)
-        ebbg:SetPoint("TOPRIGHT", f, "TOPRIGHT", -20, -48)
-        ebbg:SetHeight(28)
-
-        local eb = CreateFrame("EditBox", nil, f)
-        eb:SetFontObject(ChatFontNormal)
-        eb:SetPoint("TOPLEFT", ebbg, "TOPLEFT", 6, -5)
-        eb:SetPoint("BOTTOMRIGHT", ebbg, "BOTTOMRIGHT", -6, 5)
-        eb:SetAutoFocus(true)
-        eb:SetScript("OnEscapePressed", function() f:Hide() end)
-        eb:SetScript("OnEnterPressed", function() f:Hide() end)
+        linkPopup = Popup("JulsanityDataBarLinkPopup", 480, 150, L["Copy the link (Ctrl+C), then close."])
+        local box = UI.Input(linkPopup, 440, 34)
+        box:SetPoint("TOP", 0, -52)
+        local eb = box.editBox
         eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-        f.eb = eb
-
-        local close = CreateFrame("Button", nil, f)
-        close:SetSize(120, 26)
-        close:SetPoint("BOTTOM", f, "BOTTOM", 0, 16)
-        local cbg = close:CreateTexture(nil, "BACKGROUND")
-        cbg:SetAllPoints(); cbg:SetColorTexture(0.11, 0.13, 0.15, 0.95)
-        if EllesmereUI and EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-            EllesmereUI.PP.CreateBorder(close, ar, ag, ab, 0.35, 1, "OVERLAY", 7)
-        end
-        local clbl = close:CreateFontString(nil, "OVERLAY")
-        clbl:SetFont(ns.EUI:ResolveFont(nil), 13, "")
-        clbl:SetPoint("CENTER")
-        clbl:SetText(CLOSE or "Close")
-        clbl:SetTextColor(0.85, 0.85, 0.85, 1)
-        close:SetScript("OnEnter", function()
-            cbg:SetColorTexture(ar * 0.35, ag * 0.35, ab * 0.35, 0.95)
-            clbl:SetTextColor(1, 1, 1, 1)
+        eb:SetScript("OnTextChanged", function(self, user)
+            if user and self:GetText() ~= linkPopup.url then self:SetText(linkPopup.url); self:HighlightText() end
         end)
-        close:SetScript("OnLeave", function()
-            cbg:SetColorTexture(0.11, 0.13, 0.15, 0.95)
-            clbl:SetTextColor(0.85, 0.85, 0.85, 1)
-        end)
-        close:SetScript("OnClick", function() f:Hide() end)
-
-        if UISpecialFrames then tinsert(UISpecialFrames, "JulsanityDataBarLinkPopup") end
-        linkPopup = f
+        eb:SetScript("OnEnterPressed", function() linkPopup:Hide() end)
+        eb:SetScript("OnEscapePressed", function() linkPopup:Hide() end)
+        linkPopup.box = box
     end
-    linkPopup.eb:SetText(url)
-    linkPopup.eb:SetCursorPosition(0)
+    linkPopup.url = url
+    linkPopup.box.editBox:SetText(url)
+    linkPopup.box.hint:Hide()
     linkPopup:Show()
-    linkPopup.eb:SetFocus()
-    linkPopup.eb:HighlightText()
+    linkPopup.box.editBox:SetFocus()
+    linkPopup.box.editBox:HighlightText()
 end
 
--- Scrollable in-game changelog viewer (EllesmereUI-styled).
 local changelogPopup
 local function ShowChangelogPopup()
     if not changelogPopup then
-        local ar, ag, ab = AccentRGB()
-        local f = CreateFrame("Frame", "JulsanityDataBarChangelog", UIParent)
-        f:SetSize(540, 460)
-        f:SetPoint("CENTER")
-        f:SetFrameStrata("FULLSCREEN_DIALOG")
-        f:SetToplevel(true)
-        f:EnableMouse(true)
-        f:SetMovable(true)
-        f:RegisterForDrag("LeftButton")
-        f:SetScript("OnDragStart", function() f:StartMoving() end)
-        f:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
-
-        local bg = f:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.07, 0.09, 0.98)
-        if EllesmereUI and EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-            EllesmereUI.PP.CreateBorder(f, ar, ag, ab, 0.7, 1, "OVERLAY", 7)
-        end
-
-        local title = f:CreateFontString(nil, "OVERLAY")
-        title:SetFont(ns.EUI:ResolveFont(nil), 16, "")
-        title:SetPoint("TOP", f, "TOP", 0, -16)
-        title:SetText(ns.L["Changelog"])
-        title:SetTextColor(1, 1, 1, 1)
-
-        local scroll = CreateFrame("ScrollFrame", nil, f)
-        scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -48)
-        scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, 54)
+        changelogPopup = Popup("JulsanityDataBarChangelog", 580, 500, L["Changelog"])
+        local scroll = CreateFrame("ScrollFrame", nil, changelogPopup)
+        scroll:SetPoint("TOPLEFT", 22, -52)
+        scroll:SetPoint("BOTTOMRIGHT", -22, 62)
         scroll:EnableMouseWheel(true)
         scroll:SetClipsChildren(true)
-
         local child = CreateFrame("Frame", nil, scroll)
-        child:SetSize(504, 10)
+        child:SetSize(536, 10)
         scroll:SetScrollChild(child)
-
-        local fs = child:CreateFontString(nil, "OVERLAY")
-        fs:SetFont(ns.EUI:ResolveFont(nil), 13, "")
+        local fs = UI.Text(child, CHANGELOG_TEXT, "text", 14)
         fs:SetJustifyH("LEFT"); fs:SetJustifyV("TOP")
-        fs:SetSpacing(4)
-        fs:SetWidth(496)
-        fs:SetPoint("TOPLEFT", child, "TOPLEFT", 4, -4)
-        fs:SetText(CHANGELOG_TEXT)
-        fs:SetTextColor(0.82, 0.82, 0.82, 1)
-        child:SetHeight((fs:GetStringHeight() or 100) + 16)
-
+        fs:SetSpacing(3)
+        fs:SetWidth(530)
+        fs:SetPoint("TOPLEFT", 2, -2)
+        child:SetHeight((fs:GetStringHeight() or 100) + 12)
         scroll:SetScript("OnMouseWheel", function(sf, delta)
             local maxs = sf:GetVerticalScrollRange() or 0
-            local cur = sf:GetVerticalScroll() or 0
-            local nv = cur - delta * 40
-            if nv < 0 then nv = 0 elseif nv > maxs then nv = maxs end
-            sf:SetVerticalScroll(nv)
+            sf:SetVerticalScroll(max(0, min(maxs, (sf:GetVerticalScroll() or 0) - delta * 40)))
         end)
-
-        local close = CreateFrame("Button", nil, f)
-        close:SetSize(120, 26)
-        close:SetPoint("BOTTOM", f, "BOTTOM", 0, 16)
-        local cbg = close:CreateTexture(nil, "BACKGROUND")
-        cbg:SetAllPoints(); cbg:SetColorTexture(0.11, 0.13, 0.15, 0.95)
-        if EllesmereUI and EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-            EllesmereUI.PP.CreateBorder(close, ar, ag, ab, 0.35, 1, "OVERLAY", 7)
-        end
-        local clbl = close:CreateFontString(nil, "OVERLAY")
-        clbl:SetFont(ns.EUI:ResolveFont(nil), 13, "")
-        clbl:SetPoint("CENTER"); clbl:SetText(CLOSE or "Close")
-        clbl:SetTextColor(0.85, 0.85, 0.85, 1)
-        close:SetScript("OnEnter", function() cbg:SetColorTexture(ar * 0.35, ag * 0.35, ab * 0.35, 0.95); clbl:SetTextColor(1, 1, 1, 1) end)
-        close:SetScript("OnLeave", function() cbg:SetColorTexture(0.11, 0.13, 0.15, 0.95); clbl:SetTextColor(0.85, 0.85, 0.85, 1) end)
-        close:SetScript("OnClick", function() f:Hide() end)
-
-        if UISpecialFrames then tinsert(UISpecialFrames, "JulsanityDataBarChangelog") end
-        changelogPopup = f
     end
     changelogPopup:Show()
 end
+Config.ShowChangelog = ShowChangelogPopup
 
--- A styled icon + label button. `onClick` runs when pressed.
-local function LinkButton(parent, x, y, iconPath, label, onClick)
-    local ar, ag, ab = AccentRGB()
-    local btn = CreateFrame("Button", nil, parent)
-    btn:SetSize(LINK_BTN_W, LINK_BTN_H)
-    btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+local function BuildAbout(parent, width)
+    local card = UI.Card(parent, width, nil)
+    local f = card.frame
+    card:Gap(6)
 
-    local bbg = btn:CreateTexture(nil, "BACKGROUND")
-    bbg:SetAllPoints(); bbg:SetColorTexture(0.11, 0.13, 0.15, 0.9)
-    if EllesmereUI and EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-        EllesmereUI.PP.CreateBorder(btn, ar, ag, ab, 0.35, 1, "OVERLAY", 7)
+    local logo = f:CreateTexture(nil, "ARTWORK")
+    logo:SetTexture(UI.MEDIA .. "JulsanityUI.tga")
+    logo:SetSize(72, 72)
+    logo:SetPoint("TOPLEFT", 26, -30)
+    local title = UI.Text(f, "", "text", 26)
+    title:SetText(("|cff%sJulsanityUI|r DataBars"):format(UI.AccentHex()))
+    UI.OnAccent(title, function(s) s:SetText(("|cff%sJulsanityUI|r DataBars"):format(UI.AccentHex())) end)
+    title:SetPoint("TOPLEFT", logo, "TOPRIGHT", 18, -8)
+    local sub = UI.Text(f, ("%s %s  \194\183  %s"):format(L["Version"], ns.VERSION or "?", L["by Julsanity"]), "textDim", 14)
+    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+    card.y = 30 + 72 + 24
+
+    card:Hint(L["JulsanityUI DataBars is an independent, third-party plugin for EllesmereUI."], "text", 15)
+    card:Hint(L["It is not part of EllesmereUI and is not created, maintained, or endorsed by the EllesmereUI team."], "textDim", 14)
+    card:Hint(L["Please do not request support for this addon in the EllesmereUI Discord."], "danger", 14)
+    card:Hint(L["For bugs or feature requests, use this addon's own GitHub or CurseForge page."], "textDim", 14)
+    card:Gap(4)
+
+    local holder = CreateFrame("Frame", nil, f)
+    holder:SetSize(card.inner, 40)
+    local defs = {
+        { "CurseForge", UI.MEDIA .. "Icons\\Links\\curseforge.tga", function() ShowLinkPopup(CURSEFORGE_URL) end },
+        { "GitHub",     UI.MEDIA .. "Icons\\Links\\github.tga",     function() ShowLinkPopup(GITHUB_URL) end },
+        { L["Changelog"], UI.MEDIA .. "Icons\\info.tga",            ShowChangelogPopup },
+    }
+    holder.buttons = {}
+    for i, d in ipairs(defs) do
+        local b = UI.Button(holder, d[1], 180, 40)
+        b:SetIcon(d[2], 20)
+        b:SetPoint("LEFT", (i - 1) * 194, 0)
+        b:SetOnClick(d[3])
+        holder.buttons[i] = b
     end
-
-    local icon = btn:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(22, 22)
-    icon:SetPoint("LEFT", btn, "LEFT", 12, 0)
-    icon:SetTexture(iconPath)
-
-    local txt = btn:CreateFontString(nil, "OVERLAY")
-    txt:SetFont(ns.EUI:ResolveFont(nil), 13, "")
-    txt:SetPoint("LEFT", icon, "RIGHT", 10, 0)
-    txt:SetText(label)
-    txt:SetTextColor(0.85, 0.85, 0.85, 1)
-
-    btn:SetScript("OnEnter", function()
-        bbg:SetColorTexture(ar * 0.35, ag * 0.35, ab * 0.35, 0.9)
-        txt:SetTextColor(1, 1, 1, 1)
-    end)
-    btn:SetScript("OnLeave", function()
-        bbg:SetColorTexture(0.11, 0.13, 0.15, 0.9)
-        txt:SetTextColor(0.85, 0.85, 0.85, 1)
-    end)
-    btn:SetScript("OnClick", function() if onClick then onClick() end end)
-    return btn
-end
-
-local function BuildAbout(parent, y)
-    -- Prominent page title (bigger than a section header).
-    y = y - AboutText(parent, y, L["About"], 1, 1, 1, 22)
-    y = y - 2
-
-    y = y - AboutText(parent, y, L["JulsanityUI DataBars is an independent, third-party plugin for EllesmereUI."], 1, 1, 1)
-    y = y - AboutText(parent, y, L["It is not part of EllesmereUI and is not created, maintained, or endorsed by the EllesmereUI team."])
-    y = y - AboutText(parent, y, L["Please do not request support for this addon in the EllesmereUI Discord."], 1, 0.5, 0.5)
-    y = y - AboutText(parent, y, L["For bugs or feature requests, use this addon's own GitHub or CurseForge page."])
-
-    -- Two support buttons side by side (icon + label -> copy-link popup).
-    y = y - 6
-    local gap = 14
-    LinkButton(parent, 24, y, IconPath("curseforge", "Links"), "CurseForge",
-        function() ShowLinkPopup(CURSEFORGE_URL) end)
-    LinkButton(parent, 24 + (LINK_BTN_W + gap), y, IconPath("github", "Links"), "GitHub",
-        function() ShowLinkPopup(GITHUB_URL) end)
-    LinkButton(parent, 24 + 2 * (LINK_BTN_W + gap), y, IconPath("info"), "Changelog",
-        ShowChangelogPopup)
-    y = y - (LINK_BTN_H + 16)
-
-    y = y - AboutText(parent, y, ("Version %s   -   Author: Julsanity"):format(ns.VERSION or "?"), 0.55, 0.55, 0.55, 12)
-    return y
+    card:Place(holder, 40)
+    card:Finish()
+    f:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+    return f:GetHeight()
 end
 
 --------------------------------------------------------------------------------
---  General (account-wide settings; no bar selector)
+--  Dispatch
 --------------------------------------------------------------------------------
-local function BuildGeneral(parent, y)
-    local W = EllesmereUI.Widgets
-    local g = ns.General()
-    local _, h
-    _, h = W:SectionHeader(parent, L["General"], y); y = y - h
-    _, h = W:Slider(parent, L["Window Scale"], y, 0.6, 1.5, 0.05,
-        function() return (g and g.windowScale) or 1.0 end,
-        function(v)
-            if g then g.windowScale = v end
-            if ns.Window and ns.Window.ApplyScale then ns.Window:ApplyScale() end
-        end); y = y - h
-    _, h = W:Toggle(parent, L["Minimap Button"], y,
-        function() return not (g and g.minimap and g.minimap.hide) end,
-        function(v)
-            if g and g.minimap then g.minimap.hide = not v end
-            if ns.MinimapButton and ns.MinimapButton.ApplyShown then ns.MinimapButton:ApplyShown() end
-        end); y = y - h
-    return y
+local BUILDERS = {
+    General    = BuildGeneral,
+    Layout     = BuildLayout,
+    Appearance = BuildAppearance,
+    DataTexts  = BuildDataTexts,
+    Profiles   = BuildProfiles,
+    About      = BuildAbout,
+}
+
+--- Build `pageName` into `parent` (`width` wide). Returns the content height.
+function Config.BuildPage(pageName, parent, width)
+    Config:ClampSelection()
+    local fn = BUILDERS[pageName] or BuildGeneral
+    return fn(parent, width or 920) + 8
 end
 
---------------------------------------------------------------------------------
---  Shared page dispatch (used by the standalone options window)
---------------------------------------------------------------------------------
-Config.PAGES = { PAGE_GENERAL, PAGE_LAYOUT, PAGE_APPEARANCE, PAGE_BEHAVIOR, PAGE_ADVANCED, PAGE_ABOUT }
-
-function Config.BuildPage(pageName, parent, yOffset)
-    local y = yOffset or -6
-    if pageName == PAGE_LAYOUT then
-        y = BuildLayout(parent, y)
-    elseif pageName == PAGE_APPEARANCE then
-        y = BuildAppearance(parent, y)
-    elseif pageName == PAGE_BEHAVIOR then
-        y = BuildBehavior(parent, y)
-    elseif pageName == PAGE_GENERAL then
-        y = BuildGeneral(parent, y)
-    elseif pageName == PAGE_ADVANCED then
-        y = BuildAdvanced(parent, y)
-    elseif pageName == PAGE_ABOUT then
-        y = BuildAbout(parent, y)
-    end
-    return abs(y) + 20
-end
+--- Pages that edit the bar picked in the footer.
+Config.PER_BAR = { Layout = true, Appearance = true, DataTexts = true }

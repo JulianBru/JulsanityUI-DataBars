@@ -1,87 +1,377 @@
 --------------------------------------------------------------------------------
---  Config/Window.lua  -  Standalone configuration window
+--  Config/Window.lua  -  The 2.0 options window
 --
---  A self-owned options window so end users do NOT need to patch EllesmereUI.
---  It is still styled natively: it uses EllesmereUI's public widget toolkit
---  (EllesmereUI.Widgets) for every control, EllesmereUI's accent colour, font
---  and pixel-perfect border. Tabs reuse the shared page builders exposed by
---  Config/Options.lua (ns.Config.PAGES / ns.Config.BuildPage), so the window
---  and the (optional) EllesmereUI sidebar entry render identical pages.
+--  960 x 728, rounded, in the look of Priest Assist 2.0 (Config/UI.lua):
+--    header   logo, "JulsanityUI" in the accent, version, profile pill,
+--             window scale (- 100% +), search, close
+--    tabs     General / Layout / Appearance / DataTexts / Profiles / About
+--    scope    which bar (or area) the page edits, plus short status messages
+--    content  the page (Config/Options.lua), scrollable
+--    footer   bar selector: four bars at a time, < > arrows and the mouse
+--             wheel page through up to 10, + adds a bar, right-click a bar to
+--             rename or remove it; Unlock Mode and Reset Position
 --------------------------------------------------------------------------------
 local _, ns = ...
 local Window = ns.Window or {}
 ns.Window = Window
 
-local PANEL_W, PANEL_H = 720, 620
-local TAB_TOP   = -52      -- y of the tab row
-local CONTENT_TOP = -88    -- y where the scroll area starts
+local UI, L, Config = ns.UI, ns.L, ns.Config
+local C = UI.C
+local floor, max, min = math.floor, math.max, math.min
 
-local function Accent()
-    -- Window chrome (border, tab underline, buttons) inherits EllesmereUI's
-    -- accent. Only the "JulsanityUI" wordmark uses the brand purple (#AD00FF),
-    -- which is set directly on the title FontStrings.
-    if EllesmereUI and EllesmereUI.GetAccentColor then return EllesmereUI.GetAccentColor() end
-    return 0.6784, 0.0, 1.0
-end
-local function FontPath()
-    return (EllesmereUI and EllesmereUI.GetFontPath and EllesmereUI.GetFontPath("options"))
-        or "Fonts\\FRIZQT__.TTF"
-end
+local W, H        = 960, 728
+local SIDE        = 20
+local HEADER_H    = 68
+local TABS_Y      = -76
+local SCOPE_Y     = -132
+local CONTENT_TOP = -170
+local FOOTER_H    = 70
+local CONTENT_W   = W - 2 * SIDE
+local PER         = 4              -- bars visible in the footer at once
+local SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.6, 1.5, 0.05
 
-local function ClearChildren(frame)
-    for _, c in ipairs({ frame:GetChildren() }) do c:Hide(); c:SetParent(nil) end
-    for _, r in ipairs({ frame:GetRegions() }) do r:Hide(); r:SetParent(nil) end
+Window.barOffset = 0
+
+--------------------------------------------------------------------------------
+--  Header
+--------------------------------------------------------------------------------
+local function BuildHeader(self, f)
+    -- Drag handle across the header.
+    local drag = CreateFrame("Frame", nil, f)
+    drag:SetPoint("TOPLEFT"); drag:SetPoint("TOPRIGHT")
+    drag:SetHeight(HEADER_H)
+    drag:EnableMouse(true)
+    drag:SetScript("OnMouseDown", function(_, b) if b == "LeftButton" then f:StartMoving() end end)
+    drag:SetScript("OnMouseUp", function() f:StopMovingOrSizing() end)
+
+    local ring = f:CreateTexture(nil, "ARTWORK")
+    ring:SetTexture(UI.MEDIA .. "UI\\circle.tga")
+    ring:SetSize(44, 44)
+    ring:SetPoint("TOPLEFT", SIDE, -12)
+    local function PaintRing() ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1) end
+    PaintRing(); UI.OnAccent(ring, PaintRing)
+    local logo = f:CreateTexture(nil, "OVERLAY")
+    logo:SetTexture(UI.MEDIA .. "JulsanityUI.tga")
+    logo:SetSize(40, 40)
+    logo:SetPoint("CENTER", ring, "CENTER")
+    if f.CreateMaskTexture then
+        local mask = f:CreateMaskTexture()
+        mask:SetTexture(UI.MEDIA .. "UI\\circle.tga", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(logo)
+        logo:AddMaskTexture(mask)
+    end
+
+    local word = UI.Text(f, "JulsanityUI", "accent", 22)
+    word:SetPoint("LEFT", ring, "RIGHT", 12, 0)
+    local db = UI.Text(f, "DataBars", "text", 22)
+    db:SetPoint("LEFT", word, "RIGHT", 6, 0)
+    local ver = UI.Text(f, "v" .. (ns.VERSION or "?"), "textDim", 13)
+    ver:SetPoint("BOTTOMLEFT", db, "BOTTOMRIGHT", 8, 3)
+
+    -- Profile pill: shows the active profile, opens the Profiles tab.
+    local pill = CreateFrame("Button", nil, f)
+    pill:SetHeight(30)
+    pill:SetPoint("LEFT", ver, "RIGHT", 16, -2)
+    local dot = pill:CreateTexture(nil, "OVERLAY")
+    dot:SetTexture(UI.MEDIA .. "UI\\circle.tga")
+    dot:SetSize(8, 8)
+    dot:SetPoint("LEFT", 12, 0)
+    local function PaintDot() dot:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1) end
+    PaintDot(); UI.OnAccent(dot, PaintDot)
+    pill.text = UI.Text(pill, "", "text", 13)
+    pill.text:SetPoint("LEFT", dot, "RIGHT", 8, 0)
+    local function PaintPill(s) UI.Skin(s, s._hovered and C.bgHover or C.bgWidget, s._hovered and C.accent or C.border) end
+    pill:SetScript("OnEnter", function(s) s._hovered = true; PaintPill(s) end)
+    pill:SetScript("OnLeave", function(s) s._hovered = false; PaintPill(s) end)
+    pill:SetScript("OnClick", function() self:SelectTab("Profiles") end)
+    PaintPill(pill)
+    UI.AttachTooltip(pill, L["Active Profile"], L["Click to manage profiles."])
+    self.profilePill = pill
+
+    -- Close
+    local close = CreateFrame("Button", nil, f)
+    close:SetSize(34, 34)
+    close:SetPoint("TOPRIGHT", -SIDE + 4, -17)
+    local xl = {}
+    for i, a in ipairs({ math.pi / 4, -math.pi / 4 }) do
+        local t = UI.Tex(close, "OVERLAY", C.textDim)
+        t:SetSize(13, 1.6); t:SetPoint("CENTER"); t:SetRotation(a)
+        xl[i] = t
+    end
+    local function PaintClose(s, on)
+        UI.Skin(s, on and C.bgHover or C.bgWidget, C.border)
+        local c = on and C.danger or C.textDim
+        for _, t in ipairs(xl) do t:SetColorTexture(c[1], c[2], c[3], 1) end
+    end
+    close:SetScript("OnEnter", function(s) PaintClose(s, true) end)
+    close:SetScript("OnLeave", function(s) PaintClose(s, false) end)
+    close:SetScript("OnClick", function() f:Hide() end)
+    PaintClose(close, false)
+    self.closeButton = close
+
+    -- Search
+    local search = UI.Input(f, 200, 34, L["Search..."])
+    search:SetPoint("RIGHT", close, "LEFT", -10, 0)
+    search.editBox:SetScript("OnTextChanged", function(eb)
+        local t = eb:GetText() or ""
+        search.hint:SetShown(t == "")
+        self:Search(t)
+    end)
+    search.editBox:SetScript("OnEscapePressed", function(eb) eb:SetText(""); eb:ClearFocus(); UI.CloseMenu() end)
+    search.editBox:SetScript("OnEnterPressed", function(eb)
+        local first = self.searchResults and self.searchResults[1]
+        if first then self:GoTo(first.value) end
+        eb:ClearFocus()
+    end)
+    search.editBox:SetScript("OnEditFocusLost", function() UI.Skin(search, C.bgInput, C.border) end)
+    search._onPick = function(v) self:GoTo(v) end
+    self.search = search
+
+    -- Window scale: one joined control "- 100% +".
+    local zoom = CreateFrame("Frame", nil, f)
+    zoom:SetSize(124, 34)
+    zoom:SetPoint("RIGHT", search, "LEFT", -10, 0)
+    UI.Skin(zoom, C.bgInput, C.border)
+    local minus = UI.Button(zoom, "-", 34, 28, "ghost")
+    minus:SetPoint("LEFT", 3, 0)
+    local plus = UI.Button(zoom, "+", 34, 28, "ghost")
+    plus:SetPoint("RIGHT", -3, 0)
+    zoom.text = UI.Text(zoom, "100%", "text", 14)
+    zoom.text:SetPoint("CENTER")
+    minus:SetOnClick(function() self:StepScale(-1) end)
+    plus:SetOnClick(function() self:StepScale(1) end)
+    zoom:EnableMouseWheel(true)
+    zoom:SetScript("OnMouseWheel", function(_, d) self:StepScale(d) end)
+    UI.AttachTooltip(zoom, L["Window Scale"], L["Size of this window only. The mouse wheel works here too."])
+    zoom.minus, zoom.plus = minus, plus
+    self.zoom = zoom
+
+    -- Everything clickable in the header sits above the drag handle.
+    local lvl = (f:GetFrameLevel() or 1) + 5
+    for _, w in ipairs({ pill, close, search, zoom }) do w:SetFrameLevel(lvl) end
+    minus:SetFrameLevel(lvl + 1); plus:SetFrameLevel(lvl + 1)
 end
 
 --------------------------------------------------------------------------------
---  Tab bar
+--  Footer: bar selector + actions
 --------------------------------------------------------------------------------
-local function UpdateTabHighlight(self)
-    local ar, ag, ab = Accent()
-    for _, btn in ipairs(self.tabs) do
-        if btn._page == self.activeTab then
-            btn.label:SetTextColor(1, 1, 1, 1)
-            btn.underline:Show()
-        else
-            btn.label:SetTextColor(0.7, 0.7, 0.7, 1)
-            btn.underline:Hide()
+local function BuildFooter(self, f)
+    local line = UI.Tex(f, "ARTWORK", C.separator)
+    line:SetHeight(1)
+    line:SetPoint("BOTTOMLEFT", 1, FOOTER_H)
+    line:SetPoint("BOTTOMRIGHT", -1, FOOTER_H)
+
+    local lbl = UI.Text(f, L["Bar"], "textDim", 14)
+    lbl:SetPoint("BOTTOMLEFT", SIDE, 27)
+
+    local sel = CreateFrame("Frame", nil, f)
+    sel:SetSize(470, 44)
+    sel:SetPoint("BOTTOMLEFT", SIDE + 34, 13)
+    UI.Skin(sel, C.bgInput, C.border)
+    sel:EnableMouseWheel(true)
+    sel:SetScript("OnMouseWheel", function(_, d) self:PageBars(-d) end)
+
+    local prev = UI.Button(sel, "<", 28, 36, "ghost")
+    prev:SetPoint("LEFT", 4, 0)
+    prev:SetOnClick(function() self:PageBars(-1) end)
+    local add = UI.Button(sel, "+", 34, 36, "ghost")
+    add:SetPoint("RIGHT", -4, 0)
+    add:SetOnClick(function() self:AddBar() end)
+    UI.AttachTooltip(add, L["Add bar"], L["Up to 10 bars. Right-click a bar to rename or remove it."])
+    local nxt = UI.Button(sel, ">", 28, 36, "ghost")
+    nxt:SetPoint("RIGHT", add, "LEFT", -2, 0)
+    nxt:SetOnClick(function() self:PageBars(1) end)
+
+    local segW = 470 - 8 - 28 - 2 - 28 - 2 - 34 - 4
+    local bw = (segW - (PER - 1) * 2) / PER
+    sel.buttons = {}
+    for k = 1, PER do
+        local b = CreateFrame("Button", nil, sel)
+        b:SetSize(bw, 36)
+        b:SetPoint("LEFT", prev, "RIGHT", 2 + (k - 1) * (bw + 2), 0)
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        b.text = UI.Text(b, "", "textDim", 14)
+        b.text:SetPoint("LEFT", 6, 0); b.text:SetPoint("RIGHT", -6, 0)
+        b.text:SetWordWrap(false)
+        b:SetScript("OnClick", function(s, button)
+            if not s.barIndex then return end
+            if button == "RightButton" then
+                self:ShowBar(s.barIndex)
+                Config.message = (s.barIndex > 2)
+                    and L["Rename or remove %s in the Bar card."]:format(Config.BarName(s.barIndex))
+                    or L["%s is always there and cannot be removed."]:format(Config.BarName(s.barIndex))
+                self:SelectTab("Layout", true)
+            else
+                self:ShowBar(s.barIndex)
+                self:BuildContent()
+            end
+        end)
+        b:SetScript("OnEnter", function(s)
+            if s.barIndex and s.barIndex ~= Config.currentBar then s.text:SetColor("text") end
+        end)
+        b:SetScript("OnLeave", function(s)
+            if s.barIndex and s.barIndex ~= Config.currentBar then s.text:SetColor("textDim") end
+        end)
+        sel.buttons[k] = b
+    end
+    sel.prev, sel.next, sel.add = prev, nxt, add
+    self.selector = sel
+
+    self.barCount = UI.Text(f, "", "textDim", 13)
+    self.barCount:SetPoint("LEFT", sel, "RIGHT", 12, 0)
+
+    local reset = UI.Button(f, L["Reset Position"], 150, 40)
+    reset:SetPoint("BOTTOMRIGHT", -SIDE, 15)
+    reset:SetOnClick(function()
+        local bar = ns.Bars[Config.currentBar]
+        if bar then
+            ns.Anchor:Reset(bar)
+            Config:Say(L["%s is back at its default position."]:format(Config.BarName(Config.currentBar)))
         end
-        btn.underline:SetColorTexture(ar, ag, ab, 1)
+    end)
+    local unlock = UI.Button(f, L["Unlock Mode"], 140, 40)
+    unlock:SetPoint("RIGHT", reset, "LEFT", -10, 0)
+    unlock:SetOnClick(function() f:Hide(); ns.EUI:OpenUnlock() end)
+    if not ns.EUI:IsUnlockAvailable() then unlock:Hide() end
+    self.resetButton, self.unlockButton = reset, unlock
+end
+
+function Window:UpdateSelector()
+    local sel = self.selector
+    if not sel then return end
+    local n = #ns.BARS
+    local off = max(0, min(self.barOffset or 0, n - PER))
+    self.barOffset = off
+    local function Paint(b, on)
+        if on then
+            UI.Skin(b, C.accent, C.accent, 3)
+            b.text:SetColor(C.onAccent)
+        else
+            UI.Skin(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 3)
+            b.text:SetColor("textDim")
+        end
+    end
+    for k, b in ipairs(sel.buttons) do
+        local i = off + k
+        if i <= n then
+            b.barIndex = i
+            b.text:SetText(Config.BarName(i))
+            b.text:SetJustifyH("CENTER")
+            Paint(b, i == Config.currentBar)
+            b:Show()
+        else
+            b.barIndex = nil
+            b:Hide()
+        end
+    end
+    sel.prev:SetEnabled(off > 0)
+    sel.next:SetEnabled(off + PER < n)
+    sel.add:SetEnabled(ns.DB:CanAddBar())
+    self.barCount:SetText(n > PER and ("%d-%d %s %d"):format(off + 1, min(n, off + PER), L["of"], n) or "")
+end
+
+function Window:PageBars(dir)
+    self.barOffset = (self.barOffset or 0) + dir
+    self:UpdateSelector()
+end
+
+--- Make bar `i` the one the per-bar pages edit, and scroll it into view.
+function Window:ShowBar(i)
+    Config.currentBar, Config.currentSlot = i, 1
+    Config.confirmRemoveBar, Config.confirmRemoveSlot = nil, nil
+    Config.message = nil
+    Config:ClampSelection()
+    local off = self.barOffset or 0
+    if i <= off then off = i - 1 elseif i > off + PER then off = i - PER end
+    self.barOffset = max(0, off)
+    self:UpdateSelector()
+end
+
+function Window:AddBar()
+    local idx = ns.DB:AddBar()
+    if not idx then
+        Config:Say(L["10 bars is the limit."])
+        return
+    end
+    self:ShowBar(idx)
+    Config.message = L["%s added. Right-click it to rename or remove."]:format(Config.BarName(idx))
+    self:BuildContent()
+end
+
+--------------------------------------------------------------------------------
+--  Scale
+--------------------------------------------------------------------------------
+function Window:ApplyScale()
+    if not self.frame then return end
+    local g = ns.General and ns.General()
+    local s = (g and g.windowScale) or 1.0
+    self.frame:SetScale(s)
+    if self.zoom then
+        self.zoom.text:SetText(("%d%%"):format(floor(s * 100 + 0.5)))
+        self.zoom.minus:SetEnabled(s > SCALE_MIN + 0.001)
+        self.zoom.plus:SetEnabled(s < SCALE_MAX - 0.001)
     end
 end
 
-local function BuildTabs(self)
-    self.tabs = {}
-    local x = 16
-    for _, page in ipairs(ns.Config.PAGES) do
-        local btn = CreateFrame("Button", nil, self.frame)
-        btn:SetHeight(28)
-        btn._page = page
-        local label = btn:CreateFontString(nil, "OVERLAY")
-        label:SetFont(FontPath(), 14, "")
-        label:SetText(ns.L[page])
-        label:SetPoint("CENTER")
-        btn.label = label
-        local tw = label:GetStringWidth() or 60
-        btn:SetWidth(tw + 24)
-        btn:SetPoint("TOPLEFT", self.frame, "TOPLEFT", x, TAB_TOP)
-        x = x + tw + 30
+function Window:StepScale(dir)
+    local g = ns.General()
+    local s = (g.windowScale or 1) + dir * SCALE_STEP
+    s = tonumber(("%.2f"):format(max(SCALE_MIN, min(SCALE_MAX, s))))
+    g.windowScale = s
+    UI.CloseMenu()
+    self:ApplyScale()
+end
 
-        local underline = btn:CreateTexture(nil, "ARTWORK")
-        underline:SetHeight(2)
-        underline:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 2, 0)
-        underline:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 0)
-        underline:Hide()
-        btn.underline = underline
+--------------------------------------------------------------------------------
+--  Tabs + scope line
+--------------------------------------------------------------------------------
+local TAB_ITEMS
+local function TabItems()
+    if not TAB_ITEMS then
+        TAB_ITEMS = {}
+        for _, p in ipairs(Config.PAGES) do TAB_ITEMS[#TAB_ITEMS + 1] = { value = p, text = L[p] } end
+    end
+    return TAB_ITEMS
+end
 
-        btn:SetScript("OnEnter", function() if btn._page ~= self.activeTab then label:SetTextColor(1, 1, 1, 0.9) end end)
-        btn:SetScript("OnLeave", function() if btn._page ~= self.activeTab then label:SetTextColor(0.7, 0.7, 0.7, 1) end end)
-        btn:SetScript("OnClick", function()
-            self.activeTab = btn._page
-            UpdateTabHighlight(self)
-            self:BuildContent()
-        end)
-        self.tabs[#self.tabs + 1] = btn
+--- Switch to page `name`. keepMessage leaves a status message set just before.
+function Window:SelectTab(name, keepMessage)
+    self.activeTab = name
+    if not keepMessage then Config.message = nil end
+    Config.confirmRemoveBar, Config.confirmRemoveSlot = nil, nil
+    if self.tabs then self.tabs:SetValue(name) end
+    self:BuildContent()
+end
+
+local SCOPE_INFO = {
+    General  = "Account-wide: applies to every profile.",
+    Profiles = "Profiles hold every bar and its settings.",
+    About    = "An independent plugin for EllesmereUI.",
+}
+
+function Window:UpdateScope()
+    if not self.scopeTitle then return end
+    local tab = self.activeTab
+    local info
+    if Config.PER_BAR[tab] then
+        local i = Config.currentBar
+        self.scopeTitle:SetText(Config.BarName(i))
+        local where = (i == 1) and L["follows the chat width"] or (i == 2) and L["sits under the minimap"] or L["a free-floating bar"]
+        info = ("%s: %s  \194\183  %s. %s"):format(L["Profile"], ns.DB:GetActiveName(), where, L["Pick another bar at the bottom left."])
+    else
+        self.scopeTitle:SetText(L[tab])
+        info = L[SCOPE_INFO[tab] or ""]
+    end
+    if Config.message then
+        self.scopeInfo:SetText(Config.message)
+        self.scopeInfo:SetColor("accent")
+    else
+        self.scopeInfo:SetText(info)
+        self.scopeInfo:SetColor("textDim")
+    end
+    if self.profilePill then
+        self.profilePill.text:SetText(ns.DB:GetActiveName())
+        self.profilePill:SetWidth(self.profilePill.text:GetStringWidth() + 40)
     end
 end
 
@@ -90,154 +380,155 @@ end
 --------------------------------------------------------------------------------
 function Window:Build()
     if self.frame then return self.frame end
+    UI.RefreshAccent()
 
     local f = CreateFrame("Frame", "JulsanityDataBarConfig", UIParent)
-    f:SetSize(PANEL_W, PANEL_H)
+    f:SetSize(W, H)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
     f:SetToplevel(true)
     f:EnableMouse(true)
     f:SetMovable(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function() f:StartMoving() end)
-    f:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+    f:SetClampedToScreen(true)
     f:Hide()
+    f:SetScript("OnHide", function() UI.CloseMenu() end)
+    UI.Skin(f, C.bg, C.border, 8)
     self.frame = f
-    self:ApplyScale()
 
-    -- Background
-    local bg = f:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.05, 0.07, 0.09, 0.97)
+    BuildHeader(self, f)
 
-    -- Pixel-perfect accent border (EllesmereUI), with a plain fallback.
-    local ar, ag, ab = Accent()
-    if EllesmereUI and EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-        EllesmereUI.PP.CreateBorder(f, ar, ag, ab, 0.6, 1, "OVERLAY", 7)
-    end
+    self.tabs = UI.Segment(f, CONTENT_W, 46, TabItems(), 15)
+    self.tabs:SetPoint("TOPLEFT", SIDE, TABS_Y)
+    self.tabs:SetOnChange(function(v) self:SelectTab(v) end)
 
-    -- Title
-    local title = f:CreateFontString(nil, "OVERLAY")
-    title:SetFont(FontPath(), 18, "")
-    title:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -16)
-    title:SetText("|cffad00ffJulsanityUI|r DataBars")
+    self.scopeTitle = UI.Text(f, "", "text", 17)
+    self.scopeTitle:SetPoint("TOPLEFT", SIDE + 2, SCOPE_Y)
+    self.scopeInfo = UI.Text(f, "", "textDim", 13)
+    self.scopeInfo:SetPoint("LEFT", self.scopeTitle, "RIGHT", 12, 0)
+    self.scopeInfo:SetPoint("RIGHT", f, "RIGHT", -SIDE, 0)
+    self.scopeInfo:SetJustifyH("LEFT")
+    self.scopeInfo:SetWordWrap(false)
+    local sep = UI.Tex(f, "ARTWORK", C.separator)
+    sep:SetHeight(1)
+    sep:SetPoint("TOPLEFT", SIDE, SCOPE_Y - 26)
+    sep:SetPoint("TOPRIGHT", -SIDE, SCOPE_Y - 26)
 
-    -- Close button
-    local close = CreateFrame("Button", nil, f)
-    close:SetSize(26, 26)
-    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -10)
-    local x = close:CreateFontString(nil, "OVERLAY")
-    x:SetFont(FontPath(), 18, "")
-    x:SetText("x"); x:SetPoint("CENTER"); x:SetTextColor(0.7, 0.7, 0.7, 1)
-    close:SetScript("OnEnter", function() x:SetTextColor(1, 1, 1, 1) end)
-    close:SetScript("OnLeave", function() x:SetTextColor(0.7, 0.7, 0.7, 1) end)
-    close:SetScript("OnClick", function() f:Hide() end)
-
-    -- Unlock-mode button (EllesmereUI-styled): closes this window and opens
-    -- EllesmereUI Unlock/Edit mode so the user can drag the bars. Hidden if
-    -- EllesmereUI exposes no unlock toggle.
-    local uar, uag, uab = Accent()
-    local unlock = CreateFrame("Button", nil, f)
-    unlock:SetHeight(24)
-
-    local ubg = unlock:CreateTexture(nil, "BACKGROUND")
-    ubg:SetAllPoints()
-    ubg:SetColorTexture(0.11, 0.13, 0.15, 0.9)
-
-    if EllesmereUI and EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-        EllesmereUI.PP.CreateBorder(unlock, uar, uag, uab, 0.35, 1, "OVERLAY", 7)
-    end
-
-    local ul = unlock:CreateFontString(nil, "OVERLAY")
-    ul:SetFont(FontPath(), 12, "")
-    ul:SetText(ns.L["Unlock Mode"])
-    ul:SetPoint("CENTER")
-    ul:SetTextColor(0.85, 0.85, 0.85, 1)
-
-    unlock:SetWidth((ul:GetStringWidth() or 90) + 22)
-    unlock:SetPoint("RIGHT", close, "LEFT", -12, 0)
-
-    unlock:SetScript("OnEnter", function()
-        ubg:SetColorTexture(uar * 0.35, uag * 0.35, uab * 0.35, 0.9)
-        ul:SetTextColor(1, 1, 1, 1)
-    end)
-    unlock:SetScript("OnLeave", function()
-        ubg:SetColorTexture(0.11, 0.13, 0.15, 0.9)
-        ul:SetTextColor(0.85, 0.85, 0.85, 1)
-    end)
-    unlock:SetScript("OnClick", function()
-        f:Hide()
-        ns.EUI:OpenUnlock()
-    end)
-    if not ns.EUI:IsUnlockAvailable() then unlock:Hide() end
-
-    -- Divider under header
-    local div = f:CreateTexture(nil, "ARTWORK")
-    div:SetColorTexture(1, 1, 1, 0.08)
-    div:SetHeight(1)
-    div:SetPoint("TOPLEFT", f, "TOPLEFT", 8, TAB_TOP - 30)
-    div:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, TAB_TOP - 30)
-
-    -- Scroll area
+    -- Scrollable content.
     local scroll = CreateFrame("ScrollFrame", nil, f)
-    scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 8, CONTENT_TOP)
-    scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 12)
+    scroll:SetPoint("TOPLEFT", SIDE, CONTENT_TOP)
+    scroll:SetPoint("BOTTOMRIGHT", -SIDE, FOOTER_H + 12)
     scroll:EnableMouseWheel(true)
     scroll:SetClipsChildren(true)
+    scroll:SetScript("OnMouseWheel", function(s, delta)
+        UI.CloseMenu()
+        local maxs = s:GetVerticalScrollRange() or 0
+        s:SetVerticalScroll(max(0, min(maxs, (s:GetVerticalScroll() or 0) - delta * 50)))
+        self:UpdateScrollBar()
+    end)
+    scroll:SetScript("OnScrollRangeChanged", function() self:UpdateScrollBar() end)
     self.scroll = scroll
 
-    local child = CreateFrame("Frame", nil, scroll)
-    child:SetSize(PANEL_W - 18, 10)
-    scroll:SetScrollChild(child)
-    self.child = child
+    -- Thin scroll position marker in the right margin.
+    local bar = UI.Tex(f, "OVERLAY", C.textMuted)
+    bar:SetWidth(3)
+    bar:Hide()
+    self.scrollBar = bar
 
-    scroll:SetScript("OnMouseWheel", function(s, delta)
-        local maxs = s:GetVerticalScrollRange() or 0
-        local cur = s:GetVerticalScroll() or 0
-        local nv = cur - delta * 45
-        if nv < 0 then nv = 0 elseif nv > maxs then nv = maxs end
-        s:SetVerticalScroll(nv)
-    end)
+    BuildFooter(self, f)
 
-    BuildTabs(self)
-    self.activeTab = ns.Config.PAGES[1]
-
-    -- Close with Escape.
+    self.activeTab = Config.PAGES[1]
+    self.tabs:SetValue(self.activeTab)
     tinsert(UISpecialFrames, "JulsanityDataBarConfig")
-
     return f
 end
 
---------------------------------------------------------------------------------
---  Scale (config window only)
---------------------------------------------------------------------------------
-function Window:ApplyScale()
-    if not self.frame then return end
-    local g = ns.General and ns.General()
-    self.frame:SetScale((g and g.windowScale) or 1.0)
+function Window:UpdateScrollBar()
+    local s, bar = self.scroll, self.scrollBar
+    if not (s and bar) then return end
+    local range = s:GetVerticalScrollRange() or 0
+    local viewH = s:GetHeight() or 1
+    if range <= 1 then bar:Hide(); return end
+    local trackH = viewH
+    local h = max(30, trackH * viewH / (viewH + range))
+    local pos = (s:GetVerticalScroll() or 0) / range
+    bar:SetHeight(h)
+    bar:ClearAllPoints()
+    bar:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -8, CONTENT_TOP - (trackH - h) * pos)
+    bar:Show()
 end
 
 --------------------------------------------------------------------------------
 --  Content
 --------------------------------------------------------------------------------
+-- Page frames are not reused: a rebuilt page gets a new child frame and the old
+-- one is hidden and dropped, so nothing of the previous bar leaks into the next.
 function Window:BuildContent(keepScroll)
-    if not self.child then return end
-    -- Remember the scroll offset for in-place rebuilds (e.g. after changing a
-    -- datatext), so the page doesn't jump back to the top.
+    if not self.scroll then return end
+    UI.CloseMenu()
+    Config:ClampSelection()
     local saved = keepScroll and (self.scroll:GetVerticalScroll() or 0) or 0
-    ClearChildren(self.child)
-    if EllesmereUI and EllesmereUI.ResetRowCounters then EllesmereUI.ResetRowCounters() end
-    self.child:SetWidth(self.scroll:GetWidth())
-    local totalH = ns.Config.BuildPage(self.activeTab, self.child, -6)
-    self.child:SetHeight(totalH)
+
+    if self.child then self.child:Hide(); self.child:SetParent(nil) end
+    local child = CreateFrame("Frame", nil, self.scroll)
+    child:SetSize(CONTENT_W, 10)
+    self.scroll:SetScrollChild(child)
+    self.child = child
+
+    -- Labels of the page, for the search's "go to".
+    local found = {}
+    UI.SetLabelSink(function(text, frame) found[#found + 1] = { text = text, frame = frame } end)
+    UI.BeginPageScope()
+    local ok, h = pcall(Config.BuildPage, self.activeTab, child, CONTENT_W)
+    UI.EndPageScope()
+    UI.SetLabelSink(nil)
+    if not ok then
+        geterrorhandler()(h)
+        h = 40
+    end
+    child:SetHeight(max(h, 10))
+
+    self:UpdateScope()
+    self:UpdateSelector()
 
     local function apply()
         local maxs = self.scroll:GetVerticalScrollRange() or 0
-        self.scroll:SetVerticalScroll(math.min(saved, maxs))
+        self.scroll:SetVerticalScroll(min(saved, maxs))
+        self:UpdateScrollBar()
     end
     apply()
-    -- The scroll range can lag one frame after the child resizes; re-clamp then.
-    if keepScroll then C_Timer.After(0, apply) end
+    C_Timer.After(0, apply)   -- the scroll range can lag one frame behind
+
+    if self.focusLabel then
+        local want = self.focusLabel
+        self.focusLabel = nil
+        for _, e in ipairs(found) do
+            if e.text == want then self:Flash(e.frame); break end
+        end
+    end
+end
+
+-- Scroll `frame` into view and outline it in the accent for a moment.
+function Window:Flash(frame)
+    if not (frame and self.child) then return end
+    local top, ctop = frame:GetTop(), self.child:GetTop()
+    if top and ctop then
+        local y = max(0, ctop - top - 20)
+        local maxs = self.scroll:GetVerticalScrollRange() or 0
+        self.scroll:SetVerticalScroll(min(y, maxs))
+        self:UpdateScrollBar()
+    end
+    local glow = self.glow
+    if not glow then
+        glow = CreateFrame("Frame", nil, self.frame)
+        glow:SetFrameLevel(self.frame:GetFrameLevel() + 40)
+        self.glow = glow
+    end
+    glow:ClearAllPoints()
+    glow:SetPoint("TOPLEFT", frame, "TOPLEFT", -6, 6)
+    glow:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 6, -6)
+    UI.Skin(glow, { 0, 0, 0, 0 }, C.accent, 5)
+    glow:Show()
+    C_Timer.After(1.6, function() glow:Hide() end)
 end
 
 function Window:RebuildCurrent()
@@ -249,37 +540,100 @@ function Window:IsShown()
 end
 
 --------------------------------------------------------------------------------
+--  Search: every label of every page, indexed by building each page once into
+--  a hidden frame. Picking a result opens its page and outlines the setting.
+--------------------------------------------------------------------------------
+function Window:BuildIndex()
+    local index, seen = {}, {}
+    local scratch = CreateFrame("Frame")
+    scratch:Hide()
+    for _, tab in ipairs(Config.PAGES) do
+        local holder = CreateFrame("Frame", nil, scratch)
+        holder:SetSize(CONTENT_W, 10)
+        UI.SetLabelSink(function(text)
+            local key = tab .. "\1" .. text
+            if not seen[key] then
+                seen[key] = true
+                index[#index + 1] = { tab = tab, text = text, lower = text:lower() }
+            end
+        end)
+        UI.BeginScratchScope()
+        pcall(Config.BuildPage, tab, holder, CONTENT_W)
+        UI.EndPageScope()
+        UI.SetLabelSink(nil)
+        holder:SetParent(nil)
+    end
+    self.index = index
+    return index
+end
+
+function Window:Search(text)
+    text = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if #text < 2 then UI.CloseMenu(); self.searchResults = nil; return end
+    local index = self.index or self:BuildIndex()
+    local items = {}
+    for i, e in ipairs(index) do
+        if e.lower:find(text, 1, true) then
+            items[#items + 1] = { value = i, text = ("%s  |cff9aa1ad%s|r"):format(e.text, L[e.tab]) }
+            if #items >= 30 then break end
+        end
+    end
+    if #items == 0 then items[1] = { value = 0, text = "|cff9aa1ad" .. L["No setting matches."] .. "|r" } end
+    self.searchResults = (#items > 0 and items[1].value ~= 0) and items or nil
+    if UI.MenuOwner() == self.search then UI.CloseMenu() end
+    UI.OpenMenu(self.search, items, self.search, 320)
+end
+
+function Window:GoTo(i)
+    local e = self.index and self.index[i]
+    if not e then return end
+    UI.CloseMenu()
+    self.search:SetText("")
+    self.search.editBox:ClearFocus()
+    self.focusLabel = e.text
+    self:SelectTab(e.tab)
+end
+
+--------------------------------------------------------------------------------
 --  Toggle
 --------------------------------------------------------------------------------
 function Window:Toggle()
-    -- EllesmereUI's widget toolkit lives in a deferred file; make sure it loaded.
+    -- EllesmereUI's popups (rename, import, ...) live in a deferred file.
     if EllesmereUI and EllesmereUI.EnsureLoaded then EllesmereUI:EnsureLoaded() end
-    if not (EllesmereUI and EllesmereUI.Widgets) then
-        ns.Print("EllesmereUI widgets unavailable; cannot open options.")
-        return
-    end
     self:Build()
     if self.frame:IsShown() then
         self.frame:Hide()
     else
-        -- Close the Blizzard Settings window (if open, e.g. opened from the
-        -- Options > AddOns button) so our window isn't stacked behind it.
         if SettingsPanel and SettingsPanel:IsShown() then
             ns.Open("HideUIPanel", SettingsPanel)   -- securecall: never taint Blizzard's UI
         end
+        UI.RefreshAccent()
+        self.index = nil                            -- labels may have changed
         self:ApplyScale()
-        UpdateTabHighlight(self)
-        self:BuildContent()
+        self.tabs:SetValue(self.activeTab)
         self.frame:Show()
+        self:BuildContent()
     end
+end
+
+-- Repaint the window when EllesmereUI's accent changes.
+if ns.Events and ns.MSG then
+    ns.Events:Register(ns.MSG.ACCENT_CHANGED, function()
+        if Window.frame then UI.RefreshAccent() end
+    end)
+    ns.Events:Register(ns.MSG.PROFILE_CHANGED, function()
+        if Window.frame and Window.frame:IsShown() then
+            Config:ClampSelection()
+            Window:BuildContent()
+        end
+    end)
 end
 
 --------------------------------------------------------------------------------
 --  Blizzard Options -> AddOns registration
 --
---  Registers a canvas panel under the game's Settings > AddOns list with a
---  centered button that opens our standalone options window. This is purely an
---  additional entry point; the /jdbar slash command still works.
+--  A canvas panel under the game's Settings > AddOns list with a button that
+--  opens the options window. /jdbar works as before.
 --------------------------------------------------------------------------------
 function Window:RegisterCategory()
     if self._category then return end
@@ -299,7 +653,6 @@ function Window:RegisterCategory()
     sub:SetWidth(500)
     sub:SetText(ns.L["ElvUI-style configurable data texts, native to EllesmereUI."])
 
-    -- Centered button that opens the standalone options window.
     local btn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     btn:SetSize(260, 32)
     btn:SetPoint("CENTER", panel, "CENTER", 0, 0)

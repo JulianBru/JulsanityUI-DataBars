@@ -2,7 +2,7 @@
 ## Title: |cffad00ffJulsanityUI|r DataBars
 ## Notes: ElvUI-style configurable data texts, native to EllesmereUI's look & feel
 ## Author: Julsanity (CheersItsJulian)
-## Version: 1.10.3
+## Version: 2.0.0
 ## X-Curse-Project-ID: 1594567
 ## Dependencies: EllesmereUI
 ## OptionalDeps: Syndicator
@@ -39,6 +39,7 @@ Modules\Visibility.lua
 Modules\Bar.lua
 Modules\MinimapButton.lua
 API\API.lua
+Config\UI.lua
 Config\ImportExport.lua
 Config\Profiles.lua
 Config\Options.lua

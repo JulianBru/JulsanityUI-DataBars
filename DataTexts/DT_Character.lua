@@ -112,6 +112,32 @@ local function WarbandGold(cachedCopper)
     return cachedCopper or 0
 end
 
+-- WoW Token market price (copper), or nil while the server has not answered.
+-- The price is requested when a Gold tooltip opens; the client answers with
+-- TOKEN_MARKET_PRICE_UPDATED, and an open tooltip is redrawn then.
+local tokenRequestedAt = -60
+local function RequestTokenPrice()
+    if not (C_WowTokenPublic and C_WowTokenPublic.UpdateMarketPrice) then return end
+    local now = (GetTime and GetTime()) or 0
+    if now - tokenRequestedAt < 60 then return end
+    tokenRequestedAt = now
+    pcall(C_WowTokenPublic.UpdateMarketPrice)
+end
+
+local function TokenPrice()
+    if not (C_WowTokenPublic and C_WowTokenPublic.GetCurrentMarketPrice) then return nil end
+    local ok, price = pcall(C_WowTokenPublic.GetCurrentMarketPrice)
+    price = ok and ns.Num(price) or nil
+    if price and price > 0 then return price end
+    return nil
+end
+
+local function AddTokenLine(slot)
+    if not ns.SlotOpt(slot, "showToken", true) then return end
+    local price = TokenPrice()
+    GameTooltip:AddDoubleLine(L["WoW Token"], price and Money(price) or "...", 1, 0.82, 0, 1, 1, 1)
+end
+
 Reg({
     name = "Gold", label = "Gold", category = "Character",
     events = { "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "SEND_MAIL_MONEY_CHANGED", "TRADE_MONEY_CHANGED" },
@@ -119,6 +145,7 @@ Reg({
         { key = "shortNumber", type = "toggle", label = "Short Numbers", default = false },
         { key = "goldOnly",    type = "toggle", label = "Gold Only",     default = false },
         { key = "sessionGold", type = "toggle", label = "Session Gold",  default = false },
+        { key = "showToken",   type = "toggle", label = "Show WoW Token price in tooltip", default = true },
     },
     update = function(slot)
         local copper = GetMoney() or 0
@@ -147,6 +174,20 @@ Reg({
         end
     end,
     enter = function(slot)
+        if ns.SlotOpt(slot, "showToken", true) then
+            RequestTokenPrice()
+            -- Redraw an open tooltip once the price arrives.
+            if not slot._tokenWatch then
+                local w = CreateFrame("Frame")
+                w:SetScript("OnEvent", function()
+                    if GameTooltip:IsShown() and GameTooltip:GetOwner() == slot and slot._spec and slot._spec.enter then
+                        slot._spec.enter(slot)
+                    end
+                end)
+                slot._tokenWatch = w
+            end
+            slot._tokenWatch:RegisterEvent("TOKEN_MARKET_PRICE_UPDATED")
+        end
         Engine.OpenTooltip(slot)
         GameTooltip:AddLine(L["Gold"], 1, 1, 1)
 
@@ -175,6 +216,7 @@ Reg({
                 end
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddDoubleLine(L["Total"], Money(grand), 1, 1, 1, 1, 0.82, 0)
+                AddTokenLine(slot)
                 GameTooltip:Show()
                 return
             end
@@ -185,6 +227,8 @@ Reg({
             GameTooltip:AddDoubleLine(L["Gold"],   BreakUpLargeNumbers(floor(copper / 10000)) .. " g", 1, 1, 1, 1, 0.82, 0)
             GameTooltip:AddDoubleLine(L["Silver"], floor((copper % 10000) / 100) .. " s", 1, 1, 1, 0.75, 0.75, 0.75)
             GameTooltip:AddDoubleLine(L["Copper"], (copper % 100) .. " c", 1, 1, 1, 0.86, 0.55, 0.24)
+            if ns.SlotOpt(slot, "showToken", true) then GameTooltip:AddLine(" ") end
+            AddTokenLine(slot)
             GameTooltip:Show()
             return
         end
@@ -225,7 +269,12 @@ Reg({
 
         GameTooltip:AddLine(" ")
         GameTooltip:AddDoubleLine(L["Total"], Money(grand), 1, 1, 1, 1, 0.82, 0)
+        AddTokenLine(slot)
         GameTooltip:Show()
+    end,
+    leave = function(slot)
+        if slot._tokenWatch then slot._tokenWatch:UnregisterEvent("TOKEN_MARKET_PRICE_UPDATED") end
+        GameTooltip:Hide()
     end,
     click = function() ns.Open("ToggleCharacter", "TokenFrame") end,
 })

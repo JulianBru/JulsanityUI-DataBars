@@ -52,6 +52,8 @@ local function BaseBar()
             borderSize  = 1,
             borderColor = { 0, 0, 0, 1 },
             shadow      = true,
+            cornerStyle = "SQUARE",   -- "SQUARE" | "R3" | "R5" | "R8" | "CUSTOM"
+            cornerRadius = 6,         -- used when cornerStyle is "CUSTOM" (1..16)
             showSeparators = false,   -- thin line between slots
             separatorUseAccent = true,   -- true = EllesmereUI accent; false = custom
             separatorColor = { 0.5, 0.5, 0.5, 0.6 },
@@ -116,6 +118,7 @@ ns.DEFAULT_PROFILE = DEFAULT_PROFILE
 -- Account-wide settings, independent of the profile (General tab).
 local DEFAULT_GENERAL = {
     windowScale = 1.0,   -- scale of the standalone config window only
+    useAccent   = true,  -- options window accent: EllesmereUI's (true) or plain white
     minimap = {          -- minimap button (LibDBIcon-style), account-wide
         hide       = false,
         minimapPos = 225,   -- angle in degrees around the minimap
@@ -336,6 +339,81 @@ function DB:RenameBar(index, name)
     profile.bars[index].name = name
     if ns.RebuildBarDefs then ns.RebuildBarDefs() end
     ns.Events:Fire(ns.MSG.PROFILE_CHANGED)
+    return true
+end
+
+--------------------------------------------------------------------------------
+--  DataText slots of one bar (add / remove / reorder)
+--
+--  behavior.slots holds the datatext name per slot and behavior.slotOptions the
+--  per-slot option table, both keyed by slot index. Every change below moves the
+--  two together, so a slot keeps its options when it moves or its neighbour is
+--  removed.
+--------------------------------------------------------------------------------
+DB.MAX_SLOTS = 20
+
+local function SlotData(index)
+    local c = profile and profile.bars and profile.bars[index]
+    if not c then return nil end
+    c.behavior.slots = c.behavior.slots or {}
+    c.behavior.slotOptions = c.behavior.slotOptions or {}
+    local n = math.max(1, math.min(c.behavior.numSlots or 1, DB.MAX_SLOTS))
+    c.behavior.numSlots = n
+    return c.behavior, n
+end
+
+local function SlotsChanged()
+    ns.Events:Fire(ns.MSG.SLOTS_CHANGED)
+    ns.Events:Fire(ns.MSG.VALUES_CHANGED)   -- options moved with their slots
+end
+
+--- Append a slot (empty datatext). Returns the new slot index or false.
+function DB:AddSlot(barIndex, dtName)
+    local beh, n = SlotData(barIndex)
+    if not beh or n >= DB.MAX_SLOTS then return false end
+    n = n + 1
+    beh.numSlots = n
+    beh.slots[n] = dtName or "None"
+    beh.slotOptions[n] = nil
+    SlotsChanged()
+    return n
+end
+
+--- Remove slot `i`; the slots after it move up one. A bar keeps at least one.
+function DB:RemoveSlot(barIndex, i)
+    local beh, n = SlotData(barIndex)
+    if not beh or n <= 1 or type(i) ~= "number" or i < 1 or i > n then return false end
+    for k = i, n - 1 do beh.slots[k] = beh.slots[k + 1] or "None" end
+    beh.slots[n] = nil
+    local opts = {}
+    for k, v in pairs(beh.slotOptions) do
+        if type(k) == "number" then
+            if k < i then opts[k] = v elseif k > i then opts[k - 1] = v end
+        end
+    end
+    beh.slotOptions = opts
+    beh.numSlots = n - 1
+    SlotsChanged()
+    return true
+end
+
+--- Move slot `from` to position `to` (the slots between shift by one).
+function DB:MoveSlot(barIndex, from, to)
+    local beh, n = SlotData(barIndex)
+    if not beh then return false end
+    if type(from) ~= "number" or type(to) ~= "number" then return false end
+    if from < 1 or from > n or to < 1 or to > n or from == to then return false end
+    local order = {}
+    for k = 1, n do order[k] = k end
+    table.insert(order, to, table.remove(order, from))
+    local slots, opts = {}, {}
+    for newIdx, oldIdx in ipairs(order) do
+        slots[newIdx] = beh.slots[oldIdx] or "None"
+        opts[newIdx]  = beh.slotOptions[oldIdx]
+    end
+    for k = 1, n do beh.slots[k] = slots[k] end
+    beh.slotOptions = opts
+    SlotsChanged()
     return true
 end
 
