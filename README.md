@@ -90,8 +90,8 @@ Move a bar via EllesmereUI **Unlock/Edit mode** (drag the bar's anchor).
 
 The options window has six tabs: **General**, **Layout**, **Appearance**,
 **DataTexts**, **Profiles** and **About**. Pick the bar to edit in the **Bar**
-selector at the bottom left (arrows or the mouse wheel page through more than
-four bars, **+** adds one, right-click a bar to rename or remove it). On the
+selector at the bottom left (it grows with the bar names; when they no longer
+fit, arrows or the mouse wheel page through them; **+** adds one, right-click a bar to rename or remove it). On the
 DataTexts tab, drag slots to reorder them and click one to set it up.
 
 ---

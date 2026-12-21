@@ -12,10 +12,12 @@ This project follows a simple 0.1-step versioning scheme.
   Advanced is now **Profiles**.
 - The window's accent follows EllesmereUI's accent colour. General →
   "Use the EllesmereUI accent colour" switched off paints it plain white.
-- The bar selector moved to the bottom of the window. It shows four bars at a
-  time; the arrows and the mouse wheel page through up to ten, **+** adds a
-  bar, and right-clicking a bar jumps to where it can be renamed or removed.
-  Removing a bar asks for a second click.
+- The bar selector moved to the bottom of the window. It is as wide as the bar
+  names need; once the bars no longer fit, arrows and the mouse wheel page
+  through them. **+** adds a bar (up to ten), and right-clicking a bar jumps to
+  where it can be renamed or removed. Removing a bar asks for a second click.
+- The scrollbar of the options window can be dragged, and clicking its track
+  jumps there.
 - DataTexts tab: the slots of the bar as a list (drag to reorder, **+ Add
   DataText**), with the chosen slot's DataText and options next to it. A slot
   keeps its options when it moves. Removing a slot asks for a second click.

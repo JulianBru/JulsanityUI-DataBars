@@ -604,8 +604,9 @@ local CURSEFORGE_URL = "https://www.curseforge.com/wow/addons/julsanityui-databa
 local CHANGELOG_TEXT = table.concat({
     "|cffad00ffVersion 2.0.0|r",
     "- New options window in the rounded look of Priest Assist 2.0: six tabs, two",
-    "  columns of cards, the bar selector at the bottom (with arrows and the mouse",
-    "  wheel for more than four bars) and the window scale in the header.",
+    "  columns of cards, the bar selector at the bottom (sized to the bar names,",
+    "  with arrows and the mouse wheel when they do not fit), a draggable",
+    "  scrollbar and the window scale in the header.",
     "- The window's accent follows EllesmereUI. Switch it off under General for",
     "  plain white.",
     "- DataTexts tab: a list of slots on the left (drag to reorder, + to add) and the",

@@ -30,7 +30,6 @@ local SCOPE_MID   = -(HEADER_H + TAB_H + 16)       -- centre of the scope line
 local CONTENT_TOP = -(HEADER_H + TAB_H + 32 + 12)  -- -130
 local FOOTER_H    = 52
 local CONTENT_W   = W - 2 * SIDE
-local PER         = 4              -- bars visible in the footer at once
 local SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.6, 1.5, 0.05
 
 Window.barOffset = 0
@@ -159,6 +158,12 @@ end
 --------------------------------------------------------------------------------
 --  Footer: bar selector + actions
 --------------------------------------------------------------------------------
+-- The bar selector is as wide as the bar names need. When all bars do not fit
+-- next to the footer buttons, ‹ › arrows appear and it pages one bar at a time.
+local SEL_PAD, SEL_GAP, ARROW_W, ADD_W = 3, 2, 22, 26
+local BAR_MIN_W, BAR_MAX_W, BAR_TEXT_PAD = 56, 150, 24
+local SEL_MAX_W = 560
+
 local function BuildFooter(self, f)
     local line = UI.Tex(f, "ARTWORK", C.separator)
     line:SetHeight(1)
@@ -168,35 +173,33 @@ local function BuildFooter(self, f)
     local lbl = UI.Text(f, L["Bar"], "textDim", 12)
     lbl:SetPoint("LEFT", f, "BOTTOMLEFT", SIDE, FOOTER_H / 2)
 
-    local SEL_W = 420
     local sel = CreateFrame("Frame", nil, f)
-    sel:SetSize(SEL_W, 32)
+    sel:SetSize(200, 32)
     sel:SetPoint("LEFT", f, "BOTTOMLEFT", SIDE + 28, FOOTER_H / 2)
     UI.Skin(sel, C.bgInput, C.border)
     sel:EnableMouseWheel(true)
     sel:SetScript("OnMouseWheel", function(_, d) self:PageBars(-d) end)
 
-    local prev = UI.Button(sel, "<", 22, 26, "ghost")
-    prev:SetPoint("LEFT", 3, 0)
+    local prev = UI.Button(sel, "<", ARROW_W, 26, "ghost")
     prev:SetOnClick(function() self:PageBars(-1) end)
-    local add = UI.Button(sel, "+", 26, 26, "ghost")
-    add:SetPoint("RIGHT", -3, 0)
+    local nxt = UI.Button(sel, ">", ARROW_W, 26, "ghost")
+    nxt:SetOnClick(function() self:PageBars(1) end)
+    local add = UI.Button(sel, "+", ADD_W, 26, "ghost")
     add:SetOnClick(function() self:AddBar() end)
     UI.AttachTooltip(add, L["Add bar"], L["Up to 10 bars. Right-click a bar to rename or remove it."])
-    local nxt = UI.Button(sel, ">", 22, 26, "ghost")
-    nxt:SetPoint("RIGHT", add, "LEFT", -2, 0)
-    nxt:SetOnClick(function() self:PageBars(1) end)
 
-    local segW = SEL_W - 6 - 22 - 2 - 22 - 2 - 26 - 4
-    local bw = (segW - (PER - 1) * 2) / PER
+    -- Unbounded font string for measuring bar names.
+    sel.measure = UI.Text(sel, "", "textDim", 12)
+    sel.measure:Hide()
+
     sel.buttons = {}
-    for k = 1, PER do
+    for k = 1, (ns.MAX_BARS or 10) do
         local b = CreateFrame("Button", nil, sel)
-        b:SetSize(bw, 26)
-        b:SetPoint("LEFT", prev, "RIGHT", 2 + (k - 1) * (bw + 2), 0)
+        b:SetSize(BAR_MIN_W, 26)
         b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         b.text = UI.Text(b, "", "textDim", 12)
         b.text:SetPoint("LEFT", 6, 0); b.text:SetPoint("RIGHT", -6, 0)
+        b.text:SetJustifyH("CENTER")
         b.text:SetWordWrap(false)
         b:SetScript("OnClick", function(s, button)
             if not s.barIndex then return end
@@ -217,6 +220,7 @@ local function BuildFooter(self, f)
         b:SetScript("OnLeave", function(s)
             if s.barIndex and s.barIndex ~= Config.currentBar then s.text:SetColor("textDim") end
         end)
+        b:Hide()
         sel.buttons[k] = b
     end
     sel.prev, sel.next, sel.add = prev, nxt, add
@@ -241,12 +245,58 @@ local function BuildFooter(self, f)
     self.resetButton, self.unlockButton = reset, unlock
 end
 
+-- Width of each bar's button, from its name.
+local function BarWidths(sel)
+    local widths, m = {}, sel.measure
+    for i = 1, #ns.BARS do
+        m:SetText(Config.BarName(i))
+        local tw = (m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth() or 40
+        widths[i] = max(BAR_MIN_W, min(BAR_MAX_W, floor(tw + BAR_TEXT_PAD + 0.5)))
+    end
+    return widths
+end
+
+-- Last bar index that fits when the selector starts at bar `off + 1`.
+local function LastFitting(widths, off, room)
+    local used, last = 0, off
+    for i = off + 1, #widths do
+        used = used + widths[i] + SEL_GAP
+        if used > room and i > off + 1 then break end
+        last = i
+    end
+    return last
+end
+
+-- Room for bar buttons, and whether paging is needed.
+local function Layout(widths)
+    local all = 0
+    for _, w in ipairs(widths) do all = all + w + SEL_GAP end
+    local fixed = 2 * SEL_PAD + ADD_W
+    if fixed + all <= SEL_MAX_W then return false, all end
+    return true, SEL_MAX_W - fixed - 2 * (ARROW_W + SEL_GAP)
+end
+
+-- Largest useful offset: the smallest one whose remaining bars all fit.
+local function MaxOffset(widths, room)
+    local n, used = #widths, 0
+    for i = n, 1, -1 do
+        used = used + widths[i] + SEL_GAP
+        if used > room then return min(i, n - 1) end
+    end
+    return 0
+end
+
 function Window:UpdateSelector()
     local sel = self.selector
     if not sel then return end
     local n = #ns.BARS
-    local off = max(0, min(self.barOffset or 0, n - PER))
+    local widths = BarWidths(sel)
+    local paging, room = Layout(widths)
+    local off = 0
+    if paging then off = max(0, min(self.barOffset or 0, MaxOffset(widths, room))) end
     self.barOffset = off
+    local last = paging and LastFitting(widths, off, room) or n
+
     local function Paint(b, on)
         if on then
             UI.Skin(b, C.accent, C.accent, 3)
@@ -256,12 +306,25 @@ function Window:UpdateSelector()
             b.text:SetColor("textDim")
         end
     end
+
+    local x = SEL_PAD
+    if paging then
+        sel.prev:ClearAllPoints()
+        sel.prev:SetPoint("LEFT", sel, "LEFT", x, 0)
+        sel.prev:Show()
+        x = x + ARROW_W + SEL_GAP
+    else
+        sel.prev:Hide()
+    end
     for k, b in ipairs(sel.buttons) do
         local i = off + k
-        if i <= n then
+        if i <= last then
             b.barIndex = i
             b.text:SetText(Config.BarName(i))
-            b.text:SetJustifyH("CENTER")
+            b:SetSize(widths[i], 26)
+            b:ClearAllPoints()
+            b:SetPoint("LEFT", sel, "LEFT", x, 0)
+            x = x + widths[i] + SEL_GAP
             Paint(b, i == Config.currentBar)
             b:Show()
         else
@@ -269,10 +332,24 @@ function Window:UpdateSelector()
             b:Hide()
         end
     end
+    if paging then
+        sel.next:ClearAllPoints()
+        sel.next:SetPoint("LEFT", sel, "LEFT", x, 0)
+        sel.next:Show()
+        x = x + ARROW_W + SEL_GAP
+    else
+        sel.next:Hide()
+    end
+    sel.add:ClearAllPoints()
+    sel.add:SetPoint("LEFT", sel, "LEFT", x, 0)
+    x = x + ADD_W + SEL_PAD
+    sel:SetSize(x, 32)
+
     sel.prev:SetEnabled(off > 0)
-    sel.next:SetEnabled(off + PER < n)
+    sel.next:SetEnabled(last < n)
     sel.add:SetEnabled(ns.DB:CanAddBar())
-    self.barCount:SetText(n > PER and ("%d-%d %s %d"):format(off + 1, min(n, off + PER), L["of"], n) or "")
+    self.selectorPaging, self.selectorLast = paging, last
+    self.barCount:SetText(paging and ("%d-%d %s %d"):format(off + 1, last, L["of"], n) or "")
 end
 
 function Window:PageBars(dir)
@@ -286,9 +363,18 @@ function Window:ShowBar(i)
     Config.confirmRemoveBar, Config.confirmRemoveSlot = nil, nil
     Config.message = nil
     Config:ClampSelection()
-    local off = self.barOffset or 0
-    if i <= off then off = i - 1 elseif i > off + PER then off = i - PER end
-    self.barOffset = max(0, off)
+    local sel = self.selector
+    if sel then
+        local widths = BarWidths(sel)
+        local paging, room = Layout(widths)
+        local off = max(0, min(self.barOffset or 0, i - 1))
+        if paging then
+            while off < i - 1 and LastFitting(widths, off, room) < i do off = off + 1 end
+        else
+            off = 0
+        end
+        self.barOffset = off
+    end
     self:UpdateSelector()
 end
 
@@ -433,11 +519,39 @@ function Window:Build()
     scroll:SetScript("OnScrollRangeChanged", function() self:UpdateScrollBar() end)
     self.scroll = scroll
 
-    -- Thin scroll position marker in the right margin.
-    local bar = UI.Tex(f, "OVERLAY", C.textMuted)
-    bar:SetWidth(3)
-    bar:Hide()
-    self.scrollBar = bar
+    -- Scrollbar in the right margin: drag the thumb, or click the track to
+    -- jump there and keep dragging.
+    local track = CreateFrame("Frame", nil, f)
+    track:SetPoint("TOPRIGHT", f, "TOPRIGHT", -5, CONTENT_TOP)
+    track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -5, FOOTER_H + 8)
+    track:SetWidth(6)
+    track:SetHitRectInsets(-4, -4, 0, 0)
+    track:EnableMouse(true)
+    track:SetScript("OnMouseDown", function(_, b)
+        if b == "LeftButton" then self:ScrollToCursor(); self:StartScrollDrag() end
+    end)
+    track:SetScript("OnMouseUp", function() self:StopScrollDrag() end)
+    track:Hide()
+
+    local thumb = CreateFrame("Button", nil, track)
+    thumb:SetWidth(6)
+    thumb:SetHitRectInsets(-4, -4, 0, 0)
+    thumb:SetFrameLevel(track:GetFrameLevel() + 1)
+    thumb:RegisterForClicks("LeftButtonUp")
+    local function PaintThumb()
+        local c = (self.scrollDrag and C.accent) or (thumb:IsMouseOver() and C.textDim) or C.textMuted
+        UI.Skin(thumb, c, c, 3)
+    end
+    thumb:SetScript("OnEnter", PaintThumb)
+    thumb:SetScript("OnLeave", PaintThumb)
+    thumb:SetScript("OnMouseDown", function(_, b) if b == "LeftButton" then self:StartScrollDrag() end end)
+    thumb:SetScript("OnMouseUp", function() self:StopScrollDrag() end)
+    thumb.Paint = PaintThumb
+    PaintThumb()
+    UI.OnAccent(thumb, PaintThumb)
+    track.thumb = thumb
+    self.scrollTrack, self.scrollBar = track, thumb
+    f:HookScript("OnHide", function() self:StopScrollDrag() end)
 
     BuildFooter(self, f)
 
@@ -447,19 +561,79 @@ function Window:Build()
     return f
 end
 
-function Window:UpdateScrollBar()
-    local s, bar = self.scroll, self.scrollBar
-    if not (s and bar) then return end
+-- Thumb height and travel for the current scroll range (nil when nothing scrolls).
+function Window:ScrollMetrics()
+    local s = self.scroll
     local range = s:GetVerticalScrollRange() or 0
-    local viewH = s:GetHeight() or 1
-    if range <= 1 then bar:Hide(); return end
-    local trackH = viewH
-    local h = max(30, trackH * viewH / (viewH + range))
+    if range <= 1 then return nil end
+    local trackH = s:GetHeight() or 1
+    local h = max(30, trackH * trackH / (trackH + range))
+    return range, trackH, h, max(1, trackH - h)
+end
+
+function Window:UpdateScrollBar()
+    local s, track, thumb = self.scroll, self.scrollTrack, self.scrollBar
+    if not (s and track) then return end
+    local range, _, h, travel = self:ScrollMetrics()
+    if not range then
+        self:StopScrollDrag()
+        track:Hide()
+        return
+    end
     local pos = (s:GetVerticalScroll() or 0) / range
-    bar:SetHeight(h)
-    bar:ClearAllPoints()
-    bar:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -6, CONTENT_TOP - (trackH - h) * pos)
-    bar:Show()
+    thumb:SetHeight(h)
+    thumb:ClearAllPoints()
+    thumb:SetPoint("TOP", track, "TOP", 0, -travel * pos)
+    track:Show()
+end
+
+local function CursorY(self)
+    local _, y = GetCursorPosition()
+    return y / (self.frame:GetEffectiveScale() or 1)
+end
+
+function Window:SetScrollValue(v)
+    local range = self.scroll:GetVerticalScrollRange() or 0
+    self.scroll:SetVerticalScroll(max(0, min(range, v)))
+    self:UpdateScrollBar()
+end
+
+-- Click on the track: centre the thumb on the cursor.
+function Window:ScrollToCursor()
+    local range, _, h, travel = self:ScrollMetrics()
+    local top = self.scrollTrack:GetTop()
+    if not (range and top) then return end
+    local y = top - CursorY(self) - h / 2
+    self:SetScrollValue(range * max(0, min(1, y / travel)))
+end
+
+function Window:StartScrollDrag()
+    if not self:ScrollMetrics() then return end
+    UI.CloseMenu()
+    self.scrollDrag = { y = CursorY(self), v = self.scroll:GetVerticalScroll() or 0 }
+    self.scrollBar.Paint()
+    self.scrollTrack:SetScript("OnUpdate", function()
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+            self:StopScrollDrag()
+            return
+        end
+        self:DragScroll()
+    end)
+end
+
+function Window:DragScroll()
+    local d = self.scrollDrag
+    if not d then return end
+    local range, _, _, travel = self:ScrollMetrics()
+    if not range then return end
+    self:SetScrollValue(d.v + (d.y - CursorY(self)) * range / travel)
+end
+
+function Window:StopScrollDrag()
+    if not self.scrollDrag then return end
+    self.scrollDrag = nil
+    self.scrollTrack:SetScript("OnUpdate", nil)
+    self.scrollBar.Paint()
 end
 
 --------------------------------------------------------------------------------

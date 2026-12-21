@@ -206,19 +206,37 @@ check(W.activeTab == "Profiles", "profile pill opens Profiles")
 --------------------------------------------------------------------------------
 section("bars")
 W:SelectTab("Layout")
-for _ = 1, 9 do click(W.selector.add) end
+local sel = W.selector
+check(#ns.BARS == 2 and not sel.prev:IsShown() and not sel.next:IsShown(), "two bars: no paging arrows")
+check(W.barCount:GetText() == "", "two bars: no counter")
+local function bw(i) return math.max(56, math.min(150, #Config.BarName(i) * 7 + 24)) + 2 end
+local want2 = 3 + bw(1) + bw(2) + 26 + 3   -- two bars and +
+check(math.abs(sel:GetWidth() - want2) < 1, "selector fits its content (" .. sel:GetWidth() .. " vs " .. want2 .. ")")
+click(sel.add)
+check(sel:GetWidth() > want2 and not sel.prev:IsShown(), "selector grows with a third bar")
+for _ = 1, 8 do click(sel.add) end
 check(#ns.BARS == 10, "can add up to 10 bars (have " .. #ns.BARS .. ")")
 check(Config.currentBar == 10, "new bar is selected")
-check(W.barOffset == 6, "selector pages to show the new bar")
-check(W.barCount:GetText():find("7%-10"), "counter reads 7-10 of 10, got " .. W.barCount:GetText())
-click(W.selector.add)
+check(sel.prev:IsShown() and sel.next:IsShown(), "arrows appear once the bars no longer fit")
+check(sel:GetWidth() <= 560, "selector stays within its room (" .. sel:GetWidth() .. ")")
+local function visible(i)
+    for _, b in ipairs(sel.buttons) do if b:IsShown() and b.barIndex == i then return b end end
+end
+check(visible(10) and W.barOffset > 0, "selector pages to show the new bar")
+check(W.barCount:GetText():find("%-10 of 10"), "counter shows the visible range, got " .. W.barCount:GetText())
+check(sel.next._enabled == false, "> disabled at the end")
+click(sel.add)
 check(#ns.BARS == 10, "11th bar refused")
 check(Config.message and Config.message:find("limit"), "limit message shown")
-MOCK.fire(W.selector, "OnMouseWheel", 1)
-check(W.barOffset == 5, "mouse wheel pages back")
-click(W.selector.prev); click(W.selector.prev); click(W.selector.prev); click(W.selector.prev); click(W.selector.prev); click(W.selector.prev)
+local endOff = W.barOffset
+MOCK.fire(sel, "OnMouseWheel", 1)
+check(W.barOffset == endOff - 1, "mouse wheel pages back one bar")
+MOCK.fire(sel, "OnMouseWheel", -1); MOCK.fire(sel, "OnMouseWheel", -1)
+check(W.barOffset == endOff, "paging forward stops at the last bar")
+for _ = 1, 12 do click(sel.prev) end
 check(W.barOffset == 0, "< pages to the start and stops")
-check(W.selector.buttons[1].barIndex == 1, "first button is Main")
+check(sel.buttons[1].barIndex == 1, "first button is Main")
+check(sel.prev._enabled == false, "< disabled at the start")
 click(W.selector.buttons[2])
 check(Config.currentBar == 2, "left click selects the Minimap bar")
 click(W.selector.buttons[1], "RightButton")
@@ -435,6 +453,46 @@ click(find("check", "Fade until mouseover"))
 --------------------------------------------------------------------------------
 --  Gold tooltip: WoW Token price
 --------------------------------------------------------------------------------
+section("scrollbar")
+W:SelectTab("Appearance")
+W.scroll:SetHeight(500)
+W.scrollTrack._top, W.scrollTrack._h = 600, 500
+W:BuildContent()
+local range = W.scroll:GetVerticalScrollRange()
+check(range > 1, "Appearance page scrolls (range " .. range .. ")")
+check(W.scrollTrack:IsShown(), "scrollbar shown when the page scrolls")
+local _, trackH, thumbH, travel = W:ScrollMetrics()
+check(thumbH >= 30 and thumbH < trackH, "thumb is shorter than the track")
+MOCK.cursor = { 0, 590 }
+MOCK.fire(W.scrollBar, "OnMouseDown", "LeftButton")
+check(W.scrollDrag ~= nil, "thumb starts a drag")
+check(W.scrollTrack:GetScript("OnUpdate") ~= nil, "drag follows the cursor every frame")
+MOCK.cursor = { 0, 590 - travel / 2 }
+MOCK.fire(W.scrollTrack, "OnUpdate", 0)
+check(math.abs(W.scroll:GetVerticalScroll() - range / 2) < 1, "dragging half the travel scrolls half way (" .. W.scroll:GetVerticalScroll() .. ")")
+MOCK.cursor = { 0, -2000 }
+MOCK.fire(W.scrollTrack, "OnUpdate", 0)
+check(W.scroll:GetVerticalScroll() == range, "drag clamps at the bottom")
+MOCK.cursor = { 0, 5000 }
+MOCK.fire(W.scrollTrack, "OnUpdate", 0)
+check(W.scroll:GetVerticalScroll() == 0, "drag clamps at the top")
+MOCK.fire(W.scrollBar, "OnMouseUp", "LeftButton")
+check(W.scrollDrag == nil and W.scrollTrack:GetScript("OnUpdate") == nil, "mouse up ends the drag")
+-- click on the track jumps there (thumb centred on the cursor)
+MOCK.cursor = { 0, 600 - 500 + thumbH / 2 }
+MOCK.fire(W.scrollTrack, "OnMouseDown", "LeftButton")
+check(math.abs(W.scroll:GetVerticalScroll() - range) < 1, "click at the track bottom jumps to the end")
+check(W.scrollDrag ~= nil, "track click keeps dragging")
+MOCK.fire(W.scrollTrack, "OnMouseUp", "LeftButton")
+check(W.scrollDrag == nil, "track mouse up ends the drag")
+MOCK.fire(W.scroll, "OnMouseWheel", 1)
+check(W.scroll:GetVerticalScroll() == range - 50, "mouse wheel still scrolls")
+W:SelectTab("About")
+W.scroll:SetHeight(2000)
+W:BuildContent()
+check(not W.scrollTrack:IsShown(), "scrollbar hidden when the page fits")
+W.scroll:SetHeight(0)
+
 section("gold tooltip")
 local slot = ns.Slot.Get(ns.Bars[1], 1)
 check(slot and slot._dtName == "Gold", "slot 1 is Gold")
