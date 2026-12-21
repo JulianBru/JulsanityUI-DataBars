@@ -97,21 +97,21 @@ local function BuildGeneral(parent, width)
     cols:Add(card)
 
     card = cols:Card(1, L["Moving bars"])
-    card:Hint(L["Use Unlock Mode at the bottom right to drag bars around. While Auto Size is on, the Main bar follows the chat width and the Minimap bar sits under the minimap."], "text", 14)
+    card:Hint(L["Use Unlock Mode at the bottom right to drag bars around. While Auto Size is on, the Main bar follows the chat width and the Minimap bar sits under the minimap."], "text", 12)
     cols:Add(card)
 
     card = cols:Card(2, L["Your bars"])
     for i = 1, #ns.BARS do
         local c = ns.BarCfg(i)
         local row = CreateFrame("Frame", nil, card.frame)
-        row:SetSize(card.inner, 34)
-        local chk = UI.Check(row, BarName(i), card.inner - 150)
+        row:SetSize(card.inner, 26)
+        local chk = UI.Check(row, BarName(i), card.inner - 140)
         chk:SetPoint("LEFT", 0, 0)
         chk:SetChecked(c.enabled ~= false)
         chk:SetOnChange(function(v) c.enabled = v; Fire(MSG.VISIBILITY_CHANGED) end)
-        local count = UI.Text(row, ("%d %s"):format(c.behavior.numSlots or 0, L["DataTexts"]), "textDim", 13)
-        count:SetPoint("RIGHT", row, "RIGHT", -78, 0)
-        local edit = UI.Button(row, L["Edit"], 66, 30)
+        local count = UI.Text(row, ("%d %s"):format(c.behavior.numSlots or 0, L["DataTexts"]), "textDim", 12)
+        count:SetPoint("RIGHT", row, "RIGHT", -68, 0)
+        local edit = UI.Button(row, L["Edit"], 58, 24)
         edit:SetPoint("RIGHT", 0, 0)
         edit:SetOnClick(function()
             Config.currentBar, Config.currentSlot = i, 1
@@ -119,7 +119,7 @@ local function BuildGeneral(parent, width)
             ns.Window:SelectTab("Layout")
         end)
         row.check, row.edit = chk, edit
-        card:Place(row, 34)
+        card:Place(row, 26)
     end
     if ns.DB:CanAddBar() then
         card:Button(L["+ Add bar"], function() ns.Window:AddBar() end, "dashed")
@@ -172,7 +172,7 @@ local function BuildLayout(parent, width)
             if text ~= "" and text ~= BarName(idx) and ns.DB:RenameBar(idx, text) then
                 Config:Say(L["Bar renamed."])
             end
-        end, nil, 240)
+        end, nil, 200)
         local confirming = Config.confirmRemoveBar == idx
         local rm = card:Button(confirming and L["Click again to remove"] or L["Remove bar"], function()
             if Config.confirmRemoveBar ~= idx then
@@ -263,10 +263,10 @@ local function BuildAppearance(parent, width)
 
     -- Corners
     card = cols:Card(1, L["Corners"])
-    local seg = UI.Segment(card.frame, card.inner, 40, CORNERS)
+    local seg = UI.Segment(card.frame, card.inner, 30, CORNERS)
     seg:SetValue(A.cornerStyle or "SQUARE")
     seg:SetOnChange(function(v) A.cornerStyle = v; Fire(MSG.APPEARANCE_CHANGED); Config:RefreshOpen() end)
-    card:Place(seg, 40)
+    card:Place(seg, 30)
     if A.cornerStyle == "CUSTOM" then
         card:Slider(L["Radius"], 1, ns.Renderer.MAX_RADIUS, 1, function() return A.cornerRadius or 6 end,
             function(v) A.cornerRadius = v; Fire(MSG.APPEARANCE_CHANGED) end, "%d px")
@@ -316,7 +316,7 @@ end
 --------------------------------------------------------------------------------
 --  DataTexts
 --------------------------------------------------------------------------------
-local SLOT_H, SLOT_GAP = 40, 7
+local SLOT_H, SLOT_GAP = 30, 5
 
 -- One option of the chosen slot's datatext, as a row in `card`.
 local function SlotOption(card, c, idx, opt)
@@ -385,8 +385,8 @@ local function BuildDataTexts(parent, width)
 
     -- Left: the slot list ----------------------------------------------------
     local card = cols:Card(1, L["Slots"])
-    local tip = UI.Text(card.frame, L["Drag to reorder, click to set up"], "textDim", 13)
-    tip:SetPoint("RIGHT", card.frame, "TOPRIGHT", -18, -29)
+    local tip = UI.Text(card.frame, L["Drag to reorder, click to set up"], "textDim", 12)
+    tip:SetPoint("RIGHT", card.frame, "TOPRIGHT", -14, -21)
 
     local rows = {}
     local line = UI.Tex(card.frame, "OVERLAY")
@@ -443,15 +443,15 @@ local function BuildDataTexts(parent, width)
             dot:SetTexture(UI.MEDIA .. "UI\\circle.tga")
             dot:SetSize(3, 3)
             dot:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
-            dot:SetPoint("LEFT", row, "LEFT", 12 + (d % 2) * 5, (1 - floor(d / 2)) * 5)
+            dot:SetPoint("LEFT", row, "LEFT", 10 + (d % 2) * 5, (1 - floor(d / 2)) * 5)
         end
-        local num = UI.Text(row, tostring(i), "textDim", 14)
-        num:SetPoint("LEFT", 32, 0)
-        local nm = UI.Text(row, spec and (L[spec.label] or spec.label) or L["Empty slot"], spec and "text" or "textMuted", 15)
-        nm:SetPoint("LEFT", 56, 0)
+        local num = UI.Text(row, tostring(i), "textDim", 12)
+        num:SetPoint("LEFT", 28, 0)
+        local nm = UI.Text(row, spec and (L[spec.label] or spec.label) or L["Empty slot"], spec and "text" or "textMuted", 13)
+        nm:SetPoint("LEFT", 48, 0)
         nm:SetWordWrap(false)
-        local cat = UI.Text(row, spec and (L[spec.category] or spec.category) or "", "textDim", 13)
-        cat:SetPoint("RIGHT", -12, 0)
+        local cat = UI.Text(row, spec and (L[spec.category] or spec.category) or "", "textDim", 12)
+        cat:SetPoint("RIGHT", -10, 0)
         nm:SetPoint("RIGHT", cat, "LEFT", -8, 0)
         nm:SetJustifyH("LEFT")
 
@@ -495,9 +495,9 @@ local function BuildDataTexts(parent, width)
         end)
         rows[i] = row
         card:Place(row, SLOT_H)
-        card:Gap(SLOT_GAP - 14)   -- rows sit closer than the card's default gap
+        card:Gap(SLOT_GAP - 12)   -- rows sit closer than the card's default gap
     end
-    card:Gap(14 - SLOT_GAP)
+    card:Gap(12 - SLOT_GAP)
     local add = card:Button(L["+ Add DataText"], function()
         local idx = ns.DB:AddSlot(bi)
         if idx then
@@ -671,10 +671,10 @@ local function Popup(name, w, h, title)
     f:SetScript("OnDragStart", function() f:StartMoving() end)
     f:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
     UI.Skin(f, C.bg, C.border, 8)
-    local t = UI.Text(f, title, "text", 16)
-    t:SetPoint("TOP", 0, -18)
-    local close = UI.Button(f, CLOSE or L["Close"], 120, 32)
-    close:SetPoint("BOTTOM", 0, 16)
+    local t = UI.Text(f, title, "text", 14)
+    t:SetPoint("TOP", 0, -16)
+    local close = UI.Button(f, CLOSE or L["Close"], 100, 24)
+    close:SetPoint("BOTTOM", 0, 14)
     close:SetOnClick(function() f:Hide() end)
     if UISpecialFrames then tinsert(UISpecialFrames, name) end
     return f
@@ -683,9 +683,9 @@ end
 local linkPopup
 local function ShowLinkPopup(url)
     if not linkPopup then
-        linkPopup = Popup("JulsanityDataBarLinkPopup", 480, 150, L["Copy the link (Ctrl+C), then close."])
-        local box = UI.Input(linkPopup, 440, 34)
-        box:SetPoint("TOP", 0, -52)
+        linkPopup = Popup("JulsanityDataBarLinkPopup", 460, 124, L["Copy the link (Ctrl+C), then close."])
+        local box = UI.Input(linkPopup, 424, 26)
+        box:SetPoint("TOP", 0, -44)
         local eb = box.editBox
         eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
         eb:SetScript("OnTextChanged", function(self, user)
@@ -706,19 +706,19 @@ end
 local changelogPopup
 local function ShowChangelogPopup()
     if not changelogPopup then
-        changelogPopup = Popup("JulsanityDataBarChangelog", 580, 500, L["Changelog"])
+        changelogPopup = Popup("JulsanityDataBarChangelog", 540, 460, L["Changelog"])
         local scroll = CreateFrame("ScrollFrame", nil, changelogPopup)
-        scroll:SetPoint("TOPLEFT", 22, -52)
-        scroll:SetPoint("BOTTOMRIGHT", -22, 62)
+        scroll:SetPoint("TOPLEFT", 18, -44)
+        scroll:SetPoint("BOTTOMRIGHT", -18, 50)
         scroll:EnableMouseWheel(true)
         scroll:SetClipsChildren(true)
         local child = CreateFrame("Frame", nil, scroll)
-        child:SetSize(536, 10)
+        child:SetSize(504, 10)
         scroll:SetScrollChild(child)
-        local fs = UI.Text(child, CHANGELOG_TEXT, "text", 14)
+        local fs = UI.Text(child, CHANGELOG_TEXT, "text", 12)
         fs:SetJustifyH("LEFT"); fs:SetJustifyV("TOP")
         fs:SetSpacing(3)
-        fs:SetWidth(530)
+        fs:SetWidth(498)
         fs:SetPoint("TOPLEFT", 2, -2)
         child:SetHeight((fs:GetStringHeight() or 100) + 12)
         scroll:SetScript("OnMouseWheel", function(sf, delta)
@@ -737,24 +737,24 @@ local function BuildAbout(parent, width)
 
     local logo = f:CreateTexture(nil, "ARTWORK")
     logo:SetTexture(UI.MEDIA .. "JulsanityUI.tga")
-    logo:SetSize(72, 72)
-    logo:SetPoint("TOPLEFT", 26, -30)
-    local title = UI.Text(f, "", "text", 26)
+    logo:SetSize(56, 56)
+    logo:SetPoint("TOPLEFT", 20, -22)
+    local title = UI.Text(f, "", "text", 20)
     title:SetText(("|cff%sJulsanityUI|r DataBars"):format(UI.AccentHex()))
     UI.OnAccent(title, function(s) s:SetText(("|cff%sJulsanityUI|r DataBars"):format(UI.AccentHex())) end)
-    title:SetPoint("TOPLEFT", logo, "TOPRIGHT", 18, -8)
-    local sub = UI.Text(f, ("%s %s  \194\183  %s"):format(L["Version"], ns.VERSION or "?", L["by Julsanity"]), "textDim", 14)
+    title:SetPoint("TOPLEFT", logo, "TOPRIGHT", 14, -6)
+    local sub = UI.Text(f, ("%s %s  \194\183  %s"):format(L["Version"], ns.VERSION or "?", L["by Julsanity"]), "textDim", 12)
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-    card.y = 30 + 72 + 24
+    card.y = 22 + 56 + 18
 
-    card:Hint(L["JulsanityUI DataBars is an independent, third-party plugin for EllesmereUI."], "text", 15)
-    card:Hint(L["It is not part of EllesmereUI and is not created, maintained, or endorsed by the EllesmereUI team."], "textDim", 14)
-    card:Hint(L["Please do not request support for this addon in the EllesmereUI Discord."], "danger", 14)
-    card:Hint(L["For bugs or feature requests, use this addon's own GitHub or CurseForge page."], "textDim", 14)
+    card:Hint(L["JulsanityUI DataBars is an independent, third-party plugin for EllesmereUI."], "text", 13)
+    card:Hint(L["It is not part of EllesmereUI and is not created, maintained, or endorsed by the EllesmereUI team."], "textDim", 12)
+    card:Hint(L["Please do not request support for this addon in the EllesmereUI Discord."], "danger", 12)
+    card:Hint(L["For bugs or feature requests, use this addon's own GitHub or CurseForge page."], "textDim", 12)
     card:Gap(4)
 
     local holder = CreateFrame("Frame", nil, f)
-    holder:SetSize(card.inner, 40)
+    holder:SetSize(card.inner, 30)
     local defs = {
         { "CurseForge", UI.MEDIA .. "Icons\\Links\\curseforge.tga", function() ShowLinkPopup(CURSEFORGE_URL) end },
         { "GitHub",     UI.MEDIA .. "Icons\\Links\\github.tga",     function() ShowLinkPopup(GITHUB_URL) end },
@@ -762,13 +762,13 @@ local function BuildAbout(parent, width)
     }
     holder.buttons = {}
     for i, d in ipairs(defs) do
-        local b = UI.Button(holder, d[1], 180, 40)
-        b:SetIcon(d[2], 20)
-        b:SetPoint("LEFT", (i - 1) * 194, 0)
+        local b = UI.Button(holder, d[1], 150, 30)
+        b:SetIcon(d[2], 16)
+        b:SetPoint("LEFT", (i - 1) * 160, 0)
         b:SetOnClick(d[3])
         holder.buttons[i] = b
     end
-    card:Place(holder, 40)
+    card:Place(holder, 30)
     card:Finish()
     f:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
     return f:GetHeight()

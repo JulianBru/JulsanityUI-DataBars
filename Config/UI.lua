@@ -226,10 +226,10 @@ UI.AttachTooltip = AttachTooltip
 --------------------------------------------------------------------------------
 function UI.Button(parent, text, width, height, kind)
     local btn = CreateFrame("Button", nil, parent)
-    btn:SetSize(width or 140, height or 34)
+    btn:SetSize(width or 120, height or 26)
     btn.kind = kind
     btn._kind = "button"
-    btn.text = UI.Text(btn, text, "text", 14)
+    btn.text = UI.Text(btn, text, "text", 12)
     btn.text:SetPoint("CENTER")
     btn.text:SetWordWrap(false)
     btn._enabled = true
@@ -262,14 +262,14 @@ function UI.Button(parent, text, width, height, kind)
         self:EnableMouse(self._enabled)
     end
     function btn:SetIcon(path, size)
-        size = size or 16
+        size = size or 14
         self.icon = self.icon or self:CreateTexture(nil, "ARTWORK")
         self.icon:SetTexture(path)
         self.icon:SetSize(size, size)
         self.text:ClearAllPoints()
-        self.text:SetPoint("CENTER", self, "CENTER", (size + 8) / 2, 0)
+        self.text:SetPoint("CENTER", self, "CENTER", (size + 6) / 2, 0)
         self.icon:ClearAllPoints()
-        self.icon:SetPoint("RIGHT", self.text, "LEFT", -8, 0)
+        self.icon:SetPoint("RIGHT", self.text, "LEFT", -6, 0)
     end
     function btn:SetOnClick(fn) self:SetScript("OnClick", fn) end
 
@@ -288,21 +288,21 @@ end
 --------------------------------------------------------------------------------
 function UI.Check(parent, label, width)
     local row = CreateFrame("Button", nil, parent)
-    row:SetSize(width or 300, 24)
+    row:SetSize(width or 300, 22)
     row._checked = false
     row._enabled = true
     row._kind = "check"
 
     local box = CreateFrame("Frame", nil, row)
-    box:SetSize(20, 20)
+    box:SetSize(18, 18)
     box:SetPoint("LEFT", 0, 0)
     local tick = box:CreateTexture(nil, "OVERLAY")
     tick:SetPoint("TOPLEFT", 2, -2); tick:SetPoint("BOTTOMRIGHT", -2, 2)
     tick:SetTexture(MEDIA .. "UI\\check.tga")
     row.box, row.tick = box, tick
 
-    row.label = UI.Text(row, label, "text", 15)
-    row.label:SetPoint("LEFT", box, "RIGHT", 10, 0)
+    row.label = UI.Text(row, label, "text", 13)
+    row.label:SetPoint("LEFT", box, "RIGHT", 9, 0)
     row.label:SetPoint("RIGHT", row, "RIGHT", 0, 0)
     row.label:SetJustifyH("LEFT")
     row.label:SetWordWrap(false)
@@ -353,13 +353,13 @@ function UI.Slider(parent, label, width, low, high, step, fmt)
     local W = width or 300
     step = (step and step > 0) and step or 1
     local sl = CreateFrame("Frame", nil, parent)
-    sl:SetSize(W, 40)
+    sl:SetSize(W, 34)
     sl._value, sl._enabled = low, true
     sl._kind = "slider"
 
-    sl.label = UI.Text(sl, label, "text", 15)
+    sl.label = UI.Text(sl, label, "text", 13)
     sl.label:SetPoint("TOPLEFT", 0, 0)
-    sl.valueText = UI.Text(sl, "", "textDim", 14)
+    sl.valueText = UI.Text(sl, "", "textDim", 12)
     sl.valueText:SetPoint("TOPRIGHT", 0, 0)
 
     local track = Tex(sl, "BACKGROUND", C.bgInput)
@@ -446,7 +446,7 @@ end
 --  One list frame for every dropdown in the window, re-filled when a dropdown
 --  opens. Parented to UIParent so it can hang past the window's edge.
 --------------------------------------------------------------------------------
-local MENU_ROWS, ROW_H = 10, 26
+local MENU_ROWS, ROW_H = 10, 22
 local menu
 
 local function BuildMenu()
@@ -463,8 +463,8 @@ local function BuildMenu()
         r:SetHeight(ROW_H - 2)
         r:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW_H)
         r:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * ROW_H)
-        r.text = UI.Text(r, "", "text", 14)
-        r.text:SetPoint("LEFT", 10, 0); r.text:SetPoint("RIGHT", -10, 0)
+        r.text = UI.Text(r, "", "text", 12)
+        r.text:SetPoint("LEFT", 8, 0); r.text:SetPoint("RIGHT", -8, 0)
         r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
         r:SetScript("OnEnter", function(self) UI.Skin(self, C.bgHover, CLEAR, 3) end)
         r:SetScript("OnLeave", function(self)
@@ -560,18 +560,18 @@ function UI.Menu() return menu end
 --------------------------------------------------------------------------------
 function UI.Dropdown(parent, width, height)
     local dd = CreateFrame("Button", nil, parent)
-    dd:SetSize(width or 200, height or 34)
+    dd:SetSize(width or 200, height or 28)
     dd.items = {}
     dd._kind = "dropdown"
-    dd.text = UI.Text(dd, "", "text", 14)
-    dd.text:SetPoint("LEFT", 12, 0); dd.text:SetPoint("RIGHT", -28, 0)
+    dd.text = UI.Text(dd, "", "text", 12)
+    dd.text:SetPoint("LEFT", 10, 0); dd.text:SetPoint("RIGHT", -26, 0)
     dd.text:SetJustifyH("LEFT"); dd.text:SetWordWrap(false)
 
     -- Chevron from two rotated lines (font-independent).
     for _, a in ipairs({ -1, 1 }) do
         local l = Tex(dd, "OVERLAY", C.textDim)
         l:SetSize(7, 1.6)
-        l:SetPoint("CENTER", dd, "RIGHT", -15 + a * 2.4, 0)
+        l:SetPoint("CENTER", dd, "RIGHT", -13 + a * 2.4, 0)
         l:SetRotation(math.rad(45) * -a)
     end
 
@@ -617,17 +617,17 @@ end
 --------------------------------------------------------------------------------
 function UI.Input(parent, width, height, placeholder)
     local box = CreateFrame("Frame", nil, parent)
-    box:SetSize(width or 200, height or 34)
+    box:SetSize(width or 200, height or 26)
     box._kind = "input"
     UI.Skin(box, C.bgInput, C.border)
     local eb = CreateFrame("EditBox", nil, box)
-    eb:SetPoint("TOPLEFT", 12, -2); eb:SetPoint("BOTTOMRIGHT", -12, 2)
+    eb:SetPoint("TOPLEFT", 9, -1); eb:SetPoint("BOTTOMRIGHT", -9, 1)
     eb:SetAutoFocus(false)
-    UI.ApplyFont(eb, 14, "")
+    UI.ApplyFont(eb, 12, "")
     eb:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
     box.editBox = eb
-    local hint = UI.Text(box, placeholder or "", "textMuted", 14)
-    hint:SetPoint("LEFT", 12, 0)
+    local hint = UI.Text(box, placeholder or "", "textMuted", 12)
+    hint:SetPoint("LEFT", 9, 0)
     box.hint = hint
 
     local function Commit()
@@ -682,10 +682,10 @@ UI.OpenColorPicker = OpenColorPicker
 
 function UI.Swatch(parent, get, set, hasAlpha)
     local sw = CreateFrame("Button", nil, parent)
-    sw:SetSize(46, 26)
+    sw:SetSize(40, 22)
     sw._kind = "swatch"
     local chip = sw:CreateTexture(nil, "ARTWORK")
-    chip:SetPoint("TOPLEFT", 4, -4); chip:SetPoint("BOTTOMRIGHT", -4, 4)
+    chip:SetPoint("TOPLEFT", 3, -3); chip:SetPoint("BOTTOMRIGHT", -3, 3)
     sw.chip = chip
     local function Paint(self)
         local r, g, b, a = get()
@@ -713,7 +713,7 @@ end
 --------------------------------------------------------------------------------
 function UI.Segment(parent, width, height, items, textSize)
     local seg = CreateFrame("Frame", nil, parent)
-    seg:SetSize(width, height or 40)
+    seg:SetSize(width, height or 30)
     UI.Skin(seg, C.bgInput, C.border)
     seg.buttons = {}
     seg._kind = "segment"
@@ -722,10 +722,10 @@ function UI.Segment(parent, width, height, items, textSize)
     local bw = (inner - (n - 1) * 2) / n
     for i, it in ipairs(items) do
         local b = CreateFrame("Button", nil, seg)
-        b:SetSize(bw, (height or 40) - 6)
+        b:SetSize(bw, (height or 30) - 6)
         b:SetPoint("LEFT", seg, "LEFT", 3 + (i - 1) * (bw + 2), 0)
         b.value = it.value
-        b.text = UI.Text(b, it.text, "textDim", textSize or 14)
+        b.text = UI.Text(b, it.text, "textDim", textSize or 12)
         b.text:SetPoint("CENTER")
         b:SetScript("OnClick", function(self)
             seg:SetValue(self.value)
@@ -765,7 +765,7 @@ end
 --------------------------------------------------------------------------------
 --  Card: a rounded panel with a title and a vertical stack of rows
 --------------------------------------------------------------------------------
-local PAD, ROW_GAP = 18, 14
+local PAD, ROW_GAP = 14, 12
 
 local Card = {}
 Card.__index = Card
@@ -777,19 +777,19 @@ function UI.Card(parent, width, title)
     local self = setmetatable({ frame = f, width = width, inner = width - 2 * PAD, y = PAD }, Card)
     if title then
         local mark = Tex(f, "ARTWORK")
-        mark:SetSize(3, 16)
-        mark:SetPoint("TOPLEFT", PAD, -PAD - 2)
+        mark:SetSize(3, 14)
+        mark:SetPoint("TOPLEFT", PAD, -PAD)
         local function PaintMark() mark:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1) end
         PaintMark()
         UI.OnAccent(mark, PaintMark)
-        self.title = UI.Text(f, title, "text", 16)
-        self.title:SetPoint("LEFT", mark, "RIGHT", 10, 0)
-        self.y = PAD + 22
+        self.title = UI.Text(f, title, "text", 14)
+        self.title:SetPoint("LEFT", mark, "RIGHT", 8, 0)
+        self.y = PAD + 14
         local line = Tex(f, "ARTWORK", C.separator)
         line:SetHeight(1)
-        line:SetPoint("TOPLEFT", PAD, -(self.y + 8))
-        line:SetPoint("TOPRIGHT", -PAD, -(self.y + 8))
-        self.y = self.y + 8 + 1 + ROW_GAP
+        line:SetPoint("TOPLEFT", PAD, -(self.y + 7))
+        line:SetPoint("TOPRIGHT", -PAD, -(self.y + 7))
+        self.y = self.y + 7 + 1 + ROW_GAP
         Sink(title, f)
     end
     return self
@@ -808,9 +808,9 @@ function Card:Gap(px) self.y = self.y + (px or 0) end
 
 --- An "Info" button in the card's title row; hover shows `text`.
 function Card:Info(text, title)
-    local b = UI.Button(self.frame, L["Info"], 72, 28)
-    b:SetIcon(MEDIA .. "Icons\\info.tga", 16)
-    b:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -PAD + 4, -PAD + 2)
+    local b = UI.Button(self.frame, L["Info"], 64, 22)
+    b:SetIcon(MEDIA .. "Icons\\info.tga", 14)
+    b:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -PAD + 2, -PAD + 4)
     AttachTooltip(b, title or (self.title and self.title:GetText()), text)
     self.info = b
     return b
@@ -820,40 +820,40 @@ function Card:Check(label, get, set)
     local c = UI.Check(self.frame, label, self.inner)
     c:SetChecked(get())
     c:SetOnChange(set)
-    return self:Place(c, 24)
+    return self:Place(c, 22)
 end
 
 function Card:Slider(label, low, high, step, get, set, fmt)
     local s = UI.Slider(self.frame, label, self.inner, low, high, step, fmt)
     s:SetValue(get())
     s:SetOnChange(set)
-    return self:Place(s, 40)
+    return self:Place(s, 34)
 end
 
 --- Label above a full-width dropdown. items = { {value=, text=}, ... }
 function Card:Dropdown(label, items, get, set)
     local holder = CreateFrame("Frame", nil, self.frame)
-    holder:SetSize(self.inner, 60)
-    local lbl = UI.Text(holder, label, "text", 15)
+    holder:SetSize(self.inner, 48)
+    local lbl = UI.Text(holder, label, "text", 13)
     lbl:SetPoint("TOPLEFT", 0, 0)
-    local dd = UI.Dropdown(holder, self.inner, 34)
+    local dd = UI.Dropdown(holder, self.inner, 28)
     dd:SetPoint("BOTTOMLEFT", 0, 0)
     dd:SetItems(items)
     dd:SetValue(get())
     dd:SetOnSelect(set)
     holder.dropdown = dd
     Sink(label, holder)
-    self:Place(holder, 60)
+    self:Place(holder, 48)
     return dd
 end
 
 --- Label left, dropdown right (compact rows such as per-slot options).
 function Card:InlineDropdown(label, items, get, set, ddWidth)
     local holder = CreateFrame("Frame", nil, self.frame)
-    holder:SetSize(self.inner, 34)
-    local lbl = UI.Text(holder, label, "text", 15)
+    holder:SetSize(self.inner, 28)
+    local lbl = UI.Text(holder, label, "text", 13)
     lbl:SetPoint("LEFT", 0, 0)
-    local dd = UI.Dropdown(holder, ddWidth or 210, 34)
+    local dd = UI.Dropdown(holder, ddWidth or 190, 28)
     dd:SetPoint("RIGHT", 0, 0)
     lbl:SetPoint("RIGHT", dd, "LEFT", -10, 0)
     lbl:SetJustifyH("LEFT"); lbl:SetWordWrap(false)
@@ -861,58 +861,58 @@ function Card:InlineDropdown(label, items, get, set, ddWidth)
     dd:SetValue(get())
     dd:SetOnSelect(set)
     Sink(label, holder)
-    self:Place(holder, 34)
+    self:Place(holder, 28)
     return dd
 end
 
 function Card:InlineInput(label, get, set, placeholder, inputWidth)
     local holder = CreateFrame("Frame", nil, self.frame)
-    holder:SetSize(self.inner, 34)
-    local lbl = UI.Text(holder, label, "text", 15)
+    holder:SetSize(self.inner, 26)
+    local lbl = UI.Text(holder, label, "text", 13)
     lbl:SetPoint("LEFT", 0, 0)
-    local box = UI.Input(holder, inputWidth or 210, 34, placeholder)
+    local box = UI.Input(holder, inputWidth or 190, 26, placeholder)
     box:SetPoint("RIGHT", 0, 0)
     lbl:SetPoint("RIGHT", box, "LEFT", -10, 0)
     lbl:SetJustifyH("LEFT"); lbl:SetWordWrap(false)
     box:SetText(get())
     box:SetOnCommit(set)
     Sink(label, holder)
-    self:Place(holder, 34)
+    self:Place(holder, 26)
     return box
 end
 
 function Card:Swatch(label, get, set, hasAlpha)
     local holder = CreateFrame("Frame", nil, self.frame)
-    holder:SetSize(self.inner, 26)
-    local lbl = UI.Text(holder, label, "text", 15)
+    holder:SetSize(self.inner, 22)
+    local lbl = UI.Text(holder, label, "text", 13)
     lbl:SetPoint("LEFT", 0, 0)
     local sw = UI.Swatch(holder, get, set, hasAlpha)
     sw:SetPoint("RIGHT", 0, 0)
     holder.swatch = sw
     Sink(label, holder)
-    self:Place(holder, 26)
+    self:Place(holder, 22)
     return sw
 end
 
 function Card:Button(text, onClick, kind, width)
-    local b = UI.Button(self.frame, text, width or self.inner, 36, kind)
+    local b = UI.Button(self.frame, text, width or self.inner, 28, kind)
     b:SetOnClick(onClick)
-    return self:Place(b, 36)
+    return self:Place(b, 28)
 end
 
 --- A grid of equal buttons. defs = { {text, onClick, kind}, ... }
 function Card:Buttons(defs, cols)
     cols = cols or 2
-    local gap = 10
+    local gap = 8
     local bw = (self.inner - (cols - 1) * gap) / cols
     local rows = math.ceil(#defs / cols)
     local holder = CreateFrame("Frame", nil, self.frame)
-    holder:SetSize(self.inner, rows * 36 + (rows - 1) * gap)
+    holder:SetSize(self.inner, rows * 28 + (rows - 1) * gap)
     holder.buttons = {}
     for i, d in ipairs(defs) do
-        local b = UI.Button(holder, d[1], bw, 36, d[3])
+        local b = UI.Button(holder, d[1], bw, 28, d[3])
         local r, c = floor((i - 1) / cols), (i - 1) % cols
-        b:SetPoint("TOPLEFT", c * (bw + gap), -r * (36 + gap))
+        b:SetPoint("TOPLEFT", c * (bw + gap), -r * (28 + gap))
         b:SetOnClick(d[2])
         holder.buttons[i] = b
     end
@@ -921,11 +921,11 @@ function Card:Buttons(defs, cols)
 end
 
 function Card:Hint(text, color, size)
-    local fs = UI.Text(self.frame, text, color or "textDim", size or 13)
+    local fs = UI.Text(self.frame, text, color or "textDim", size or 12)
     fs:SetWidth(self.inner)
     fs:SetJustifyH("LEFT")
     fs:SetWordWrap(true)
-    local h = max(16, (fs:GetStringHeight() or 16))
+    local h = max(14, (fs:GetStringHeight() or 14))
     return self:Place(fs, h)
 end
 
@@ -947,7 +947,7 @@ end
 --------------------------------------------------------------------------------
 local Columns = {}
 Columns.__index = Columns
-UI.COL_GAP = 16
+UI.COL_GAP = 14
 
 function UI.Columns(parent, width, top)
     local colW = (width - UI.COL_GAP) / 2

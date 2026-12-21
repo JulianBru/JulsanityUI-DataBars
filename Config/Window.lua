@@ -20,12 +20,15 @@ local C = UI.C
 local floor, max, min = math.floor, math.max, math.min
 
 local W, H        = 960, 728
-local SIDE        = 20
-local HEADER_H    = 68
-local TABS_Y      = -76
-local SCOPE_Y     = -132
-local CONTENT_TOP = -170
-local FOOTER_H    = 70
+-- Same metrics as Priest Assist 2.0's settings window (Core/Config.lua there):
+-- 52 header, 34 tabs, 32 scope line, 52 footer, 16 side padding.
+local SIDE        = 16
+local HEADER_H    = 52
+local TAB_H       = 34
+local TABS_Y      = -HEADER_H
+local SCOPE_MID   = -(HEADER_H + TAB_H + 16)       -- centre of the scope line
+local CONTENT_TOP = -(HEADER_H + TAB_H + 32 + 12)  -- -130
+local FOOTER_H    = 52
 local CONTENT_W   = W - 2 * SIDE
 local PER         = 4              -- bars visible in the footer at once
 local SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.6, 1.5, 0.05
@@ -46,13 +49,13 @@ local function BuildHeader(self, f)
 
     local ring = f:CreateTexture(nil, "ARTWORK")
     ring:SetTexture(UI.MEDIA .. "UI\\circle.tga")
-    ring:SetSize(44, 44)
-    ring:SetPoint("TOPLEFT", SIDE, -12)
+    ring:SetSize(32, 32)
+    ring:SetPoint("LEFT", f, "TOPLEFT", SIDE, -HEADER_H / 2)
     local function PaintRing() ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1) end
     PaintRing(); UI.OnAccent(ring, PaintRing)
     local logo = f:CreateTexture(nil, "OVERLAY")
     logo:SetTexture(UI.MEDIA .. "JulsanityUI.tga")
-    logo:SetSize(40, 40)
+    logo:SetSize(29, 29)
     logo:SetPoint("CENTER", ring, "CENTER")
     if f.CreateMaskTexture then
         local mask = f:CreateMaskTexture()
@@ -61,25 +64,25 @@ local function BuildHeader(self, f)
         logo:AddMaskTexture(mask)
     end
 
-    local word = UI.Text(f, "JulsanityUI", "accent", 22)
-    word:SetPoint("LEFT", ring, "RIGHT", 12, 0)
-    local db = UI.Text(f, "DataBars", "text", 22)
-    db:SetPoint("LEFT", word, "RIGHT", 6, 0)
-    local ver = UI.Text(f, "v" .. (ns.VERSION or "?"), "textDim", 13)
-    ver:SetPoint("BOTTOMLEFT", db, "BOTTOMRIGHT", 8, 3)
+    local word = UI.Text(f, "JulsanityUI", "accent", 18)
+    word:SetPoint("LEFT", ring, "RIGHT", 10, 0)
+    local db = UI.Text(f, "DataBars", "text", 18)
+    db:SetPoint("LEFT", word, "RIGHT", 5, 0)
+    local ver = UI.Text(f, "v" .. (ns.VERSION or "?"), "textDim", 11)
+    ver:SetPoint("BOTTOMLEFT", db, "BOTTOMRIGHT", 6, 2)
 
     -- Profile pill: shows the active profile, opens the Profiles tab.
     local pill = CreateFrame("Button", nil, f)
-    pill:SetHeight(30)
-    pill:SetPoint("LEFT", ver, "RIGHT", 16, -2)
+    pill:SetHeight(22)
+    pill:SetPoint("LEFT", ver, "RIGHT", 12, -2)
     local dot = pill:CreateTexture(nil, "OVERLAY")
     dot:SetTexture(UI.MEDIA .. "UI\\circle.tga")
-    dot:SetSize(8, 8)
-    dot:SetPoint("LEFT", 12, 0)
+    dot:SetSize(7, 7)
+    dot:SetPoint("LEFT", 9, 0)
     local function PaintDot() dot:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1) end
     PaintDot(); UI.OnAccent(dot, PaintDot)
-    pill.text = UI.Text(pill, "", "text", 13)
-    pill.text:SetPoint("LEFT", dot, "RIGHT", 8, 0)
+    pill.text = UI.Text(pill, "", "text", 12)
+    pill.text:SetPoint("LEFT", dot, "RIGHT", 6, 0)
     local function PaintPill(s) UI.Skin(s, s._hovered and C.bgHover or C.bgWidget, s._hovered and C.accent or C.border) end
     pill:SetScript("OnEnter", function(s) s._hovered = true; PaintPill(s) end)
     pill:SetScript("OnLeave", function(s) s._hovered = false; PaintPill(s) end)
@@ -90,12 +93,12 @@ local function BuildHeader(self, f)
 
     -- Close
     local close = CreateFrame("Button", nil, f)
-    close:SetSize(34, 34)
-    close:SetPoint("TOPRIGHT", -SIDE + 4, -17)
+    close:SetSize(28, 28)
+    close:SetPoint("RIGHT", f, "TOPRIGHT", -SIDE + 4, -HEADER_H / 2)
     local xl = {}
     for i, a in ipairs({ math.pi / 4, -math.pi / 4 }) do
         local t = UI.Tex(close, "OVERLAY", C.textDim)
-        t:SetSize(13, 1.6); t:SetPoint("CENTER"); t:SetRotation(a)
+        t:SetSize(11, 1.5); t:SetPoint("CENTER"); t:SetRotation(a)
         xl[i] = t
     end
     local function PaintClose(s, on)
@@ -110,8 +113,8 @@ local function BuildHeader(self, f)
     self.closeButton = close
 
     -- Search
-    local search = UI.Input(f, 200, 34, L["Search..."])
-    search:SetPoint("RIGHT", close, "LEFT", -10, 0)
+    local search = UI.Input(f, 180, 26, L["Search..."])
+    search:SetPoint("RIGHT", close, "LEFT", -8, 0)
     search.editBox:SetScript("OnTextChanged", function(eb)
         local t = eb:GetText() or ""
         search.hint:SetShown(t == "")
@@ -129,14 +132,14 @@ local function BuildHeader(self, f)
 
     -- Window scale: one joined control "- 100% +".
     local zoom = CreateFrame("Frame", nil, f)
-    zoom:SetSize(124, 34)
-    zoom:SetPoint("RIGHT", search, "LEFT", -10, 0)
+    zoom:SetSize(100, 26)
+    zoom:SetPoint("RIGHT", search, "LEFT", -8, 0)
     UI.Skin(zoom, C.bgInput, C.border)
-    local minus = UI.Button(zoom, "-", 34, 28, "ghost")
+    local minus = UI.Button(zoom, "-", 26, 20, "ghost")
     minus:SetPoint("LEFT", 3, 0)
-    local plus = UI.Button(zoom, "+", 34, 28, "ghost")
+    local plus = UI.Button(zoom, "+", 26, 20, "ghost")
     plus:SetPoint("RIGHT", -3, 0)
-    zoom.text = UI.Text(zoom, "100%", "text", 14)
+    zoom.text = UI.Text(zoom, "100%", "text", 12)
     zoom.text:SetPoint("CENTER")
     minus:SetOnClick(function() self:StepScale(-1) end)
     plus:SetOnClick(function() self:StepScale(1) end)
@@ -161,36 +164,37 @@ local function BuildFooter(self, f)
     line:SetPoint("BOTTOMLEFT", 1, FOOTER_H)
     line:SetPoint("BOTTOMRIGHT", -1, FOOTER_H)
 
-    local lbl = UI.Text(f, L["Bar"], "textDim", 14)
-    lbl:SetPoint("BOTTOMLEFT", SIDE, 27)
+    local lbl = UI.Text(f, L["Bar"], "textDim", 12)
+    lbl:SetPoint("LEFT", f, "BOTTOMLEFT", SIDE, FOOTER_H / 2)
 
+    local SEL_W = 420
     local sel = CreateFrame("Frame", nil, f)
-    sel:SetSize(470, 44)
-    sel:SetPoint("BOTTOMLEFT", SIDE + 34, 13)
+    sel:SetSize(SEL_W, 32)
+    sel:SetPoint("LEFT", f, "BOTTOMLEFT", SIDE + 28, FOOTER_H / 2)
     UI.Skin(sel, C.bgInput, C.border)
     sel:EnableMouseWheel(true)
     sel:SetScript("OnMouseWheel", function(_, d) self:PageBars(-d) end)
 
-    local prev = UI.Button(sel, "<", 28, 36, "ghost")
-    prev:SetPoint("LEFT", 4, 0)
+    local prev = UI.Button(sel, "<", 22, 26, "ghost")
+    prev:SetPoint("LEFT", 3, 0)
     prev:SetOnClick(function() self:PageBars(-1) end)
-    local add = UI.Button(sel, "+", 34, 36, "ghost")
-    add:SetPoint("RIGHT", -4, 0)
+    local add = UI.Button(sel, "+", 26, 26, "ghost")
+    add:SetPoint("RIGHT", -3, 0)
     add:SetOnClick(function() self:AddBar() end)
     UI.AttachTooltip(add, L["Add bar"], L["Up to 10 bars. Right-click a bar to rename or remove it."])
-    local nxt = UI.Button(sel, ">", 28, 36, "ghost")
+    local nxt = UI.Button(sel, ">", 22, 26, "ghost")
     nxt:SetPoint("RIGHT", add, "LEFT", -2, 0)
     nxt:SetOnClick(function() self:PageBars(1) end)
 
-    local segW = 470 - 8 - 28 - 2 - 28 - 2 - 34 - 4
+    local segW = SEL_W - 6 - 22 - 2 - 22 - 2 - 26 - 4
     local bw = (segW - (PER - 1) * 2) / PER
     sel.buttons = {}
     for k = 1, PER do
         local b = CreateFrame("Button", nil, sel)
-        b:SetSize(bw, 36)
+        b:SetSize(bw, 26)
         b:SetPoint("LEFT", prev, "RIGHT", 2 + (k - 1) * (bw + 2), 0)
         b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        b.text = UI.Text(b, "", "textDim", 14)
+        b.text = UI.Text(b, "", "textDim", 12)
         b.text:SetPoint("LEFT", 6, 0); b.text:SetPoint("RIGHT", -6, 0)
         b.text:SetWordWrap(false)
         b:SetScript("OnClick", function(s, button)
@@ -217,11 +221,11 @@ local function BuildFooter(self, f)
     sel.prev, sel.next, sel.add = prev, nxt, add
     self.selector = sel
 
-    self.barCount = UI.Text(f, "", "textDim", 13)
-    self.barCount:SetPoint("LEFT", sel, "RIGHT", 12, 0)
+    self.barCount = UI.Text(f, "", "textDim", 12)
+    self.barCount:SetPoint("LEFT", sel, "RIGHT", 10, 0)
 
-    local reset = UI.Button(f, L["Reset Position"], 150, 40)
-    reset:SetPoint("BOTTOMRIGHT", -SIDE, 15)
+    local reset = UI.Button(f, L["Reset Position"], 120, 30)
+    reset:SetPoint("RIGHT", f, "BOTTOMRIGHT", -SIDE, FOOTER_H / 2)
     reset:SetOnClick(function()
         local bar = ns.Bars[Config.currentBar]
         if bar then
@@ -229,8 +233,8 @@ local function BuildFooter(self, f)
             Config:Say(L["%s is back at its default position."]:format(Config.BarName(Config.currentBar)))
         end
     end)
-    local unlock = UI.Button(f, L["Unlock Mode"], 140, 40)
-    unlock:SetPoint("RIGHT", reset, "LEFT", -10, 0)
+    local unlock = UI.Button(f, L["Unlock Mode"], 110, 30)
+    unlock:SetPoint("RIGHT", reset, "LEFT", -8, 0)
     unlock:SetOnClick(function() f:Hide(); ns.EUI:OpenUnlock() end)
     if not ns.EUI:IsUnlockAvailable() then unlock:Hide() end
     self.resetButton, self.unlockButton = reset, unlock
@@ -371,7 +375,7 @@ function Window:UpdateScope()
     end
     if self.profilePill then
         self.profilePill.text:SetText(ns.DB:GetActiveName())
-        self.profilePill:SetWidth(self.profilePill.text:GetStringWidth() + 40)
+        self.profilePill:SetWidth(self.profilePill.text:GetStringWidth() + 30)
     end
 end
 
@@ -397,26 +401,26 @@ function Window:Build()
 
     BuildHeader(self, f)
 
-    self.tabs = UI.Segment(f, CONTENT_W, 46, TabItems(), 15)
+    self.tabs = UI.Segment(f, CONTENT_W, TAB_H, TabItems(), 13)
     self.tabs:SetPoint("TOPLEFT", SIDE, TABS_Y)
     self.tabs:SetOnChange(function(v) self:SelectTab(v) end)
 
-    self.scopeTitle = UI.Text(f, "", "text", 17)
-    self.scopeTitle:SetPoint("TOPLEFT", SIDE + 2, SCOPE_Y)
-    self.scopeInfo = UI.Text(f, "", "textDim", 13)
+    self.scopeTitle = UI.Text(f, "", "text", 15)
+    self.scopeTitle:SetPoint("LEFT", f, "TOPLEFT", SIDE + 4, SCOPE_MID - 2)
+    self.scopeInfo = UI.Text(f, "", "textDim", 12)
     self.scopeInfo:SetPoint("LEFT", self.scopeTitle, "RIGHT", 12, 0)
     self.scopeInfo:SetPoint("RIGHT", f, "RIGHT", -SIDE, 0)
     self.scopeInfo:SetJustifyH("LEFT")
     self.scopeInfo:SetWordWrap(false)
     local sep = UI.Tex(f, "ARTWORK", C.separator)
     sep:SetHeight(1)
-    sep:SetPoint("TOPLEFT", SIDE, SCOPE_Y - 26)
-    sep:SetPoint("TOPRIGHT", -SIDE, SCOPE_Y - 26)
+    sep:SetPoint("TOPLEFT", SIDE, -(HEADER_H + TAB_H + 32))
+    sep:SetPoint("TOPRIGHT", -SIDE, -(HEADER_H + TAB_H + 32))
 
     -- Scrollable content.
     local scroll = CreateFrame("ScrollFrame", nil, f)
     scroll:SetPoint("TOPLEFT", SIDE, CONTENT_TOP)
-    scroll:SetPoint("BOTTOMRIGHT", -SIDE, FOOTER_H + 12)
+    scroll:SetPoint("BOTTOMRIGHT", -SIDE, FOOTER_H + 8)
     scroll:EnableMouseWheel(true)
     scroll:SetClipsChildren(true)
     scroll:SetScript("OnMouseWheel", function(s, delta)
@@ -453,7 +457,7 @@ function Window:UpdateScrollBar()
     local pos = (s:GetVerticalScroll() or 0) / range
     bar:SetHeight(h)
     bar:ClearAllPoints()
-    bar:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -8, CONTENT_TOP - (trackH - h) * pos)
+    bar:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -6, CONTENT_TOP - (trackH - h) * pos)
     bar:Show()
 end
 
