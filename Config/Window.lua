@@ -74,7 +74,8 @@ local function BuildHeader(self, f)
     -- Profile pill: shows the active profile, opens the Profiles tab.
     local pill = CreateFrame("Button", nil, f)
     pill:SetHeight(22)
-    pill:SetPoint("LEFT", ver, "RIGHT", 12, -2)
+    -- Centred on the title line, not on the smaller version text beside it.
+    pill:SetPoint("LEFT", db, "RIGHT", 6 + (ver:GetStringWidth() or 30) + 12, 0)
     local dot = pill:CreateTexture(nil, "OVERLAY")
     dot:SetTexture(UI.MEDIA .. "UI\\circle.tga")
     dot:SetSize(7, 7)
